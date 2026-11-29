@@ -194,7 +194,7 @@ foreach ($m in $mods) {
 $answers = Join-Path $LogDir 'answers.txt'
 Set-Content -LiteralPath $answers -Value (@('n') * 20)
 $startOpts = '/HIGH'
-if ($L['VCacheCores'] -eq 'yes') { $startOpts += ' /AFFINITY FFFF' }    # 7950X3D: the 3D V-Cache half
+if ($L['VCacheCores'] -eq 'yes') { $startOpts += ' /AFFINITY FFFF' }    # dual-CCD X3D CPUs: the 3D V-Cache half
 $cmdLine = "/c start `"EasyVI game`" /D `"$RtDir`" $startOpts /WAIT /B `"$Exe`" $argLine"
 $started = Get-Date
 Write-Status 'starting' 'Starting the game'

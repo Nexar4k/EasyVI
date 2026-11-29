@@ -415,7 +415,7 @@ Add-Opt 'Speed profile' $cbProfile 'quality = sharpest picture ... max = most FP
 $cbFps = New-Combo @('0 (no cap)', '30', '40', '45', '50', '60')
 Add-Opt 'FPS cap' $cbFps 'Set a little below your usual FPS for steadier motion'
 $cbFg = New-Combo @('set in F1 menu', 'force FSR 3 x2')
-Add-Opt 'Frame generation' $cbFg 'Adds input lag and graphics memory; best left off on a 10 GB card'
+Add-Opt 'Frame generation' $cbFg 'Adds input lag and graphics memory; best left off on 10 GB cards or less'
 $numPre = New-Num 0 48
 Add-Opt 'Preload into RAM (GB)' $numPre 'Game files loaded into memory before start'
 $numFov = New-Num 0.5 2 2 0.05
@@ -424,7 +424,7 @@ Add-Opt 'Field of view' $numFov '1.00 = normal, 1.20 = 20% wider (needs the FOV 
 $chkHead = New-Label 'LAUNCH' $fg $fHead; $chkHead.Margin = Pad 4 0 4 8
 $launch.Controls.Add($chkHead)
 $chkWarm = New-Check 'Build recorded shaders before the game starts'
-$chkVc   = New-Check 'Lock the game to the 3D V-Cache cores (7950X3D)'
+$chkVc   = New-Check 'Lock the game to the 3D V-Cache cores (X3D CPUs)'
 $chkFull = New-Check 'Fullscreen without border'
 foreach ($c in $chkWarm, $chkVc, $chkFull) { $launch.Controls.Add($c) }
 
@@ -868,6 +868,18 @@ $cbLog.Add_SelectedIndexChanged({ $txtLog.Text = '' })
 # ------------------------------------------------------------ go
 $form.Add_Shown({
     try { $pref = 2; [void][EasyVI.Native]::DwmSetWindowAttribute($form.Handle, 33, [ref]$pref, 4) } catch { }   # rounded corners (Windows 11)
+    # Open tall enough that the whole PLAY page shows without a scroll bar (shrinking the window later brings it back).
+    try {
+        $pg = $pages['PLAY']; $pg.PerformLayout()
+        $need = $playGrid.Height + $pg.Padding.Top + $pg.Padding.Bottom + 6
+        $extra = $need - $pg.ClientSize.Height
+        if ($extra -gt 0) {
+            $wa = [System.Windows.Forms.Screen]::FromControl($form).WorkingArea
+            $h = [Math]::Min($form.Height + $extra, $wa.Height)
+            $form.Height = $h
+            $form.Top = $wa.Top + [int](($wa.Height - $h) / 2)
+        }
+    } catch { Log-Hub "Fit to PLAY page failed: $($_.Exception.Message)" }
 })
 # Build EasyVI.exe with Windows' own C# compiler: once, and again when EasyVI.cs or the icon changes.
 # A running program's file can be renamed, so this works even while the hub runs inside EasyVI.exe:
