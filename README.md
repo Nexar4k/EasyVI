@@ -1,3 +1,11 @@
+<p align="center"><img src="docs/banner.png" alt="EasyVI Launcher Hub" width="100%"></p>
+
+<p align="center">
+  <a href="https://github.com/Nexar4k/EasyVI/releases/latest"><img src="https://img.shields.io/github/v/release/Nexar4k/EasyVI?style=for-the-badge&color=e0408f&label=download" alt="Download"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-8c1f78?style=for-the-badge" alt="Windows 10 | 11">
+  <img src="https://img.shields.io/badge/license-MIT-ff8a3d?style=for-the-badge" alt="MIT licence">
+</p>
+
 # EasyVI
 
 **A simple, good-looking launcher hub for `victory.exe`-style translation runtimes on Windows.**
@@ -5,6 +13,8 @@
 EasyVI sits in front of the runtime and handles the fiddly parts for you: it builds and keeps a shader cache before you play, preloads game data into RAM, loads your mods and confirms they are running, and lets you switch between runtime builds with one click. The console stays out of sight in the background.
 
 > EasyVI is a launcher only. It does **not** include a runtime, game files, keys or third-party DLLs. You provide your own runtime build and **your own legally dumped copy** of the game.
+
+<p align="center"><img src="docs/screenshot.png" alt="The EasyVI hub, PLAY page" width="90%"></p>
 
 ---
 
@@ -36,7 +46,7 @@ EasyVI sits in front of the runtime and handles the fiddly parts for you: it bui
 
 ## Install
 
-1. Download this repo (**Code → Download ZIP**) and extract it to a short path, for example `C:\Games\EasyVI`.
+1. Download **EasyVI.zip** from the [latest release](https://github.com/Nexar4k/EasyVI/releases/latest) (or **Code → Download ZIP**) and extract it to a short path, for example `C:\Games\EasyVI`.
 2. Put your runtime somewhere you will **leave it**, for example `C:\Games\EasyVI\runtime\victory.exe`.
    The graphics driver stores compiled shaders per program location, so moving the runtime later means one full shader rebuild.
 3. Double-click **`EasyVI Hub.vbs`**.
@@ -211,7 +221,7 @@ The first release package (`EasyVI.zip`, 29 November 2026) was scanned on **Viru
 - Report: [VirusTotal scan](https://www.virustotal.com/gui/file/e514a109324ddbe7f4d0ca469f37cbc8ccf18b90f42df30948bb755a9de9e522/detection)
 - SHA-256: `e514a109324ddbe7f4d0ca469f37cbc8ccf18b90f42df30948bb755a9de9e522`
 
-Any change to the files gives a different hash, so a later download or GitHub's own **Download ZIP** won't match this exact report. If you want to check for yourself, upload what you downloaded to [virustotal.com](https://www.virustotal.com/), or just read the scripts in `hub\`. They're short and commented.
+Any change to the files gives a different hash, so later releases and GitHub's own **Download ZIP** won't match this exact report. Each release lists the SHA-256 of its zip. If you want to check for yourself, upload what you downloaded to [virustotal.com](https://www.virustotal.com/), or just read the scripts in `hub\`. They're short and commented.
 
 ---
 
