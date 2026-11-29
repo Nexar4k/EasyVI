@@ -29,7 +29,9 @@ New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
 $env:VICTORY_CACHE_DIR = $CacheDir      # same cache for warm-up and play
 $RtDir = Split-Path $Exe
 
-Say "Profile: $($L['Profile'])  DLSS: $($L['DLSS'])  Series S: $($L['SeriesS'])" 'DarkGray'
+$consoleName = if ($L['SeriesS'] -eq 'yes') { 'Series S' } else { 'Series X' }
+$rt = "$($L['RayTracing'])".Trim().ToLower(); if (-not $rt) { $rt = 'off' }
+Say "Preset: $($L['Profile'])  Console: $consoleName  DLSS: $($L['DLSS'])  Resolution: $($L['Resolution'])  Ray tracing: $rt" 'DarkGray'
 
 # ------------------------------------------------------------ 1. shaders
 # Mod DLLs (e.g. dxgi.dll) left next to victory.exe from last time would load into the
@@ -121,6 +123,16 @@ if ($fg -notmatch '^[2-6]$' -and $L['FrameGenReady'] -eq 'no') { $a.Add('--no-fr
 $sets = New-Object System.Collections.Generic.List[string]
 $sets.Add('VICTORY_PIPELINE_BOOK=1')                      # record shaders for the next warm-up
 if ($L['Fullscreen'] -eq 'yes') { $sets.Add('VICTORY_FULLSCREEN=1') } elseif ($L['Fullscreen'] -eq 'no') { $sets.Add('VICTORY_FULLSCREEN=0') }
+# HDR10 and ray tracing: the switches the runtime's own launcher (PLAY.cmd) and F1 menu use.
+if ($L['HDR'] -eq 'yes') { $sets.Add('VICTORY_HDR=1') } elseif ($L['HDR'] -eq 'no') { $sets.Add('VICTORY_HDR=0') }
+if ($rt -eq 'native' -or $rt -eq 'native-rr') {
+    $sets.Add('VICTORY_RT_NATIVE=1')
+    Say 'Ray tracing: native (experimental - expect a big FPS drop).' 'Yellow'
+    if ($rt -eq 'native-rr') {
+        if ("$($L['DLSS'])" -eq 'off') { Say 'Ray Reconstruction needs DLSS on - skipped.' 'Yellow' }
+        else { $sets.Add('VICTORY_DLSS_RR=1') }
+    }
+}
 $managed = New-Object System.Collections.Generic.List[string]  # keys whose saved F1 value we drop
 foreach ($m in $mods) {
     $on = $m.Enabled -and -not ($m.Wide -and $L['NoWide'] -eq 'yes')
@@ -138,6 +150,8 @@ foreach ($s in $sets) { $a.Add('--set'); $a.Add($s) }
 if ($L['SettingsIniWins'] -eq 'yes' -and (Test-Path -LiteralPath $SavedMenu)) {
     $managed.AddRange([string[]]@('VICTORY_MENU_RES', 'VICTORY_MENU_DLSS', 'VICTORY_MENU_FPS',
                                   'VICTORY_MENU_CONSOLE', 'VICTORY_DISPLAY_WIDE', 'VICTORY_UI_LETTERBOX', 'VICTORY_FULLSCREEN'))
+    if ($L['HDR']) { $managed.Add('VICTORY_HDR') }
+    if ($L['RayTracing']) { $managed.Add('VICTORY_RT_NATIVE'); $managed.Add('VICTORY_DLSS_RR') }
     $keep = @(Get-Content -LiteralPath $SavedMenu | Where-Object {
         $i = $_.IndexOf('='); -not ($i -gt 0 -and $managed.Contains($_.Substring(0, $i).Trim())) })
     Set-Content -LiteralPath $SavedMenu -Value $keep

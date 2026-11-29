@@ -12,6 +12,22 @@ namespace EasyVI.UI
 {
     public static class Theme
     {
+        // Scroll the nearest auto-scrolling page that holds this control.
+        public static void ScrollPage(Control c, int delta)
+        {
+            for (Control q = c.Parent; q != null; q = q.Parent)
+                foreach (Control k in q.Controls)
+                    if (k is PageScroll) { ((PageScroll)k).ScrollBy(-delta); return; }
+            Control p = c.Parent;
+            while (p != null && !(p is ScrollableControl && ((ScrollableControl)p).AutoScroll)) p = p.Parent;
+            if (p == null) return;
+            ScrollableControl sc = (ScrollableControl)p;
+            Point cur = sc.AutoScrollPosition;
+            int y = -cur.Y - delta;
+            if (y < 0) y = 0;
+            sc.AutoScrollPosition = new Point(-cur.X, y);
+        }
+
         // Palette
         public static Color Canvas = Color.FromArgb(24, 25, 30);     // --bg-canvas #18191e
         public static Color Sidebar = Color.FromArgb(32, 34, 41);    // --bg-sidebar #202229
@@ -318,7 +334,8 @@ namespace EasyVI.UI
         internal int RowHeight { get { return (int)(Font.Height * 2.1f); } }
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            if (items.Count > 0) SelectedIndex = Math.Max(0, Math.Min(items.Count - 1, index + (e.Delta > 0 ? -1 : 1)));
+            // The wheel scrolls the page instead of changing the choice by accident.
+            Theme.ScrollPage(this, e.Delta);
             base.OnMouseWheel(e);
         }
         protected override void OnClick(EventArgs e)
@@ -459,7 +476,7 @@ namespace EasyVI.UI
             base.OnMouseDown(e);
         }
         protected override void OnMouseUp(MouseEventArgs e) { rep.Stop(); base.OnMouseUp(e); }
-        protected override void OnMouseWheel(MouseEventArgs e) { Bump(e.Delta > 0 ? 1 : -1); base.OnMouseWheel(e); }
+        protected override void OnMouseWheel(MouseEventArgs e) { Theme.ScrollPage(this, e.Delta); base.OnMouseWheel(e); }   // use the buttons to change it
         protected override void Dispose(bool disposing) { if (disposing) rep.Dispose(); base.Dispose(disposing); }
         void Knob(Graphics g, int side)
         {
@@ -698,6 +715,131 @@ namespace EasyVI.UI
             base.OnMouseMove(e);
         }
         protected override void OnMouseUp(MouseEventArgs e) { drag = false; Capture = false; base.OnMouseUp(e); }
+        protected override void Dispose(bool disposing) { if (disposing) fade.Dispose(); base.Dispose(disposing); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics; g.Clear(BackColor); Theme.Prep(g);
+            RectangleF t = Thumb();
+            using (GraphicsPath p = Theme.Round(t, t.Width / 2f))
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(alpha, 255, 255, 255))) g.FillPath(b, p);
+        }
+    }
+
+
+    // ---------------------------------------------------------------- floating scroll bar for a whole page
+    // Moves the page's controls into an inner panel and scrolls that, with the same slim fading bar as the tables.
+    public class PageScroll : Control
+    {
+        Panel page, content; int offset, maxOff, dragOffset, alpha = 41; bool hover, drag, busy;
+        DateTime woke = DateTime.MinValue; Timer fade;
+        public PageScroll(Panel p)
+        {
+            page = p;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = p.BackColor; Width = 14; Cursor = Cursors.Default;
+            content = new Panel(); content.BackColor = p.BackColor; content.Margin = Padding.Empty; content.Padding = Padding.Empty;
+            page.AutoScroll = false;
+            Control[] kids = new Control[page.Controls.Count];
+            page.Controls.CopyTo(kids, 0);
+            page.SuspendLayout();
+            page.Controls.Clear();
+            content.Controls.AddRange(kids);           // same order, so docking stays the same
+            page.Controls.Add(content);
+            page.Controls.Add(this);
+            page.ResumeLayout(false);
+            page.Resize += delegate { Relayout(); };
+            page.VisibleChanged += delegate { Relayout(); };
+            content.Layout += delegate { if (!busy) BeginInvokeRelayout(); };
+            foreach (Control k in kids) HookWheel(k);
+            HookWheel(content); page.MouseWheel += Wheel;
+            fade = new Timer(); fade.Interval = 30; fade.Tick += FadeTick; fade.Start();
+            Relayout();
+        }
+        void BeginInvokeRelayout() { if (IsHandleCreated) BeginInvoke((MethodInvoker)Relayout); else Relayout(); }
+        void HookWheel(Control c)
+        {
+            if (!(c is PillSelect) && !(c is Stepper)) c.MouseWheel += Wheel;   // those two scroll the page themselves
+            c.MouseMove += delegate { Wake(); };
+            foreach (Control k in c.Controls) HookWheel(k);
+            c.ControlAdded += delegate(object s, ControlEventArgs e) { HookWheel(e.Control); };
+        }
+        void Wheel(object s, MouseEventArgs e)
+        {
+            ScrollBy(-e.Delta);
+            HandledMouseEventArgs h = e as HandledMouseEventArgs;
+            if (h != null) h.Handled = true;
+        }
+        public void ScrollBy(int dy) { ScrollTo(offset + dy); }
+        void ScrollTo(int y)
+        {
+            y = Math.Max(0, Math.Min(maxOff, y));
+            if (y == offset) return;
+            offset = y; content.Top = page.Padding.Top - offset;
+            Wake(); Invalidate();
+        }
+        public void Relayout()
+        {
+            if (busy) return;
+            busy = true;
+            try
+            {
+                int w = Math.Max(50, page.ClientSize.Width - page.Padding.Horizontal);
+                if (content.Width != w) content.Width = w;
+                content.Left = page.Padding.Left;
+                int h = 0;
+                foreach (Control c in content.Controls) if (c.Visible) h = Math.Max(h, c.Bottom + c.Margin.Bottom);
+                if (content.Height != h) content.Height = h;
+                int view = page.ClientSize.Height - page.Padding.Vertical;
+                maxOff = Math.Max(0, h - view);
+                offset = Math.Max(0, Math.Min(maxOff, offset));
+                content.Top = page.Padding.Top - offset;
+                Location = new Point(page.ClientSize.Width - Width - 2, 2);
+                Height = Math.Max(0, page.ClientSize.Height - 4);
+                Visible = maxOff > 0;
+                BringToFront(); Invalidate();
+            }
+            finally { busy = false; }
+        }
+        void Wake() { woke = DateTime.Now; }
+        void FadeTick(object s, EventArgs e)
+        {
+            int target = (hover || drag) ? 77 : ((DateTime.Now - woke).TotalMilliseconds < 1200 ? 46 : 20);
+            if (alpha != target)
+            {
+                alpha += Math.Sign(target - alpha) * Math.Min(Math.Abs(target - alpha), 6);
+                Invalidate();
+            }
+        }
+        RectangleF Thumb()
+        {
+            float trackTop = 6, trackH = Height - 12;
+            float total = maxOff + Math.Max(1, trackH);
+            float th = Math.Max(36f, trackH * trackH / Math.Max(1f, total));
+            float y = trackTop + (maxOff == 0 ? 0 : (trackH - th) * offset / maxOff);
+            float w = (hover || drag) ? 8f : 6f;
+            return new RectangleF((Width - w) / 2f, y, w, th);
+        }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Wake(); Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Wake(); Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            RectangleF t = Thumb();
+            int pageStep = Math.Max(40, page.ClientSize.Height - 80);
+            if (e.Y >= t.Y && e.Y <= t.Bottom) { drag = true; dragOffset = (int)(e.Y - t.Y); Capture = true; }
+            else ScrollTo(offset + (e.Y < t.Y ? -pageStep : pageStep));
+            base.OnMouseDown(e);
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (drag)
+            {
+                RectangleF t = Thumb(); float trackH = Height - 12 - t.Height;
+                if (trackH > 0) ScrollTo((int)Math.Round((e.Y - dragOffset - 6) / trackH * maxOff));
+            }
+            base.OnMouseMove(e);
+        }
+        protected override void OnMouseUp(MouseEventArgs e) { drag = false; Capture = false; base.OnMouseUp(e); }
+        protected override void OnMouseWheel(MouseEventArgs e) { ScrollBy(-e.Delta); base.OnMouseWheel(e); }
         protected override void Dispose(bool disposing) { if (disposing) fade.Dispose(); base.Dispose(disposing); }
         protected override void OnPaint(PaintEventArgs e)
         {

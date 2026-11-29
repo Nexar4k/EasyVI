@@ -14,7 +14,7 @@ New-Item -ItemType Directory -Force -Path $LogDir, $ModsDir | Out-Null
 
 # ------------------------------------------------------------ settings.ini
 function Read-Settings {
-    $s = @{ launcher = @{}; extra = [ordered]@{}; runtimes = [ordered]@{} }
+    $s = @{ launcher = @{}; extra = [ordered]@{}; runtimes = [ordered]@{}; presets = [ordered]@{}; watch = [ordered]@{} }
     $section = 'launcher'
     if (-not (Test-Path -LiteralPath $Settings)) { return $s }
     foreach ($raw in Get-Content -LiteralPath $Settings) {
@@ -27,9 +27,29 @@ function Read-Settings {
         $v = ($line.Substring($i + 1) -replace '\s+#.*$', '').Trim()
         if ($section -eq 'launcher') { $s.launcher[$k] = $v }
         elseif ($section -eq 'runtimes') { $s.runtimes[$k] = $v }
-        else { $s.extra[$k] = $v }
+        elseif ($section -eq 'presets') { $s.presets[$k] = $v }
+        elseif ($section -eq 'watch') { $s.watch[$k] = $v }
+        elseif ($section -eq 'extra') { $s.extra[$k] = $v }     # only [extra] is sent to the runtime
     }
     return $s
+}
+
+# Rewrite one whole [section] (e.g. presets, watch) at the end of settings.ini, keeping everything else.
+function Save-Section($name, $map, $comment) {
+    $out = New-Object System.Collections.Generic.List[string]
+    $skip = $false
+    if (Test-Path -LiteralPath $Settings) {
+        foreach ($l in @(Get-Content -LiteralPath $Settings)) {
+            $t = $l.Trim()
+            if ($t -match '^\[(.+)\]$') { $skip = ($Matches[1].ToLower() -eq $name); if ($skip) { continue } }
+            if (-not $skip) { $out.Add($l) }
+        }
+    }
+    while ($out.Count -and $out[$out.Count - 1].Trim() -eq '') { $out.RemoveAt($out.Count - 1) }
+    $out.Add(''); $out.Add("[$name]")
+    if ($comment) { $out.Add("# $comment") }
+    foreach ($k in $map.Keys) { $out.Add("$k=$($map[$k])") }
+    Set-Content -LiteralPath $Settings -Value $out
 }
 
 # Change one Key=value line in the [launcher] section, keeping every comment.
@@ -82,13 +102,47 @@ function Save-Runtimes($list) {
     Set-Content -LiteralPath $Settings -Value $out
 }
 
-# Speed profiles change a few settings at once.
+# ------------------------------------------------------------ graphics presets
+# Built-in presets set a few launcher keys at once. Saved presets live in [presets] as
+#   Name=DLSS:quality;SeriesS:no;Resolution:1440;RayTracing:off;HDR:no;FPSCap:0
+# 'custom' means: use DLSS / SeriesS / Resolution exactly as they are in [launcher].
+$BuiltinPresets = [ordered]@{
+    'ultra'       = [ordered]@{ DLSS = 'dlaa';        SeriesS = 'no';  Resolution = '1440' }
+    'quality'     = [ordered]@{ DLSS = 'quality';     SeriesS = 'no';  Resolution = '1440' }
+    'balanced'    = [ordered]@{ DLSS = 'balanced';    SeriesS = 'no';  Resolution = '1440' }
+    'performance' = [ordered]@{ DLSS = 'performance'; SeriesS = 'no';  Resolution = '1080to1440' }
+    'max'         = [ordered]@{ DLSS = 'performance'; SeriesS = 'yes'; Resolution = '1080to1440'; NoWide = 'yes' }
+    'steady 30'   = [ordered]@{ DLSS = 'performance'; SeriesS = 'yes'; Resolution = '1080to1440'; NoWide = 'yes'; FPSCap = '30' }
+}
+$PresetKeys = @('DLSS', 'SeriesS', 'Resolution', 'RayTracing', 'HDR', 'FPSCap')
+
+function ConvertFrom-PresetText($text) {
+    $m = [ordered]@{}
+    foreach ($pair in ("$text" -split ';')) {
+        $i = $pair.IndexOf(':'); if ($i -lt 1) { continue }
+        $k = $pair.Substring(0, $i).Trim(); $v = $pair.Substring($i + 1).Trim()
+        if ($PresetKeys -contains $k) { $m[$k] = $v }
+    }
+    return $m
+}
+function ConvertTo-PresetText($map) { return (($map.Keys | ForEach-Object { "${_}:$($map[$_])" }) -join ';') }
+
+# The keys a preset name stands for (built-in or saved), or $null for 'custom' / unknown.
+function Get-PresetValues($name, $S) {
+    $n = "$name".Trim()
+    if ($BuiltinPresets.Contains($n.ToLower())) { return $BuiltinPresets[$n.ToLower()] }
+    if (-not $S) { $S = Read-Settings }
+    if ($S.presets.Contains($n)) { return (ConvertFrom-PresetText $S.presets[$n]) }
+    return $null
+}
+
+# Applied at launch. Built-in presets win over the individual keys (as before); a saved preset's
+# keys were already written into [launcher] when it was picked, and 'custom' changes nothing.
 function Resolve-Profile($L) {
-    switch ("$($L['Profile'])".Trim().ToLower()) {
-        'quality'     { $L['DLSS'] = 'quality';     $L['SeriesS'] = 'no' }
-        'balanced'    { $L['DLSS'] = 'balanced';    $L['SeriesS'] = 'no' }
-        'performance' { $L['DLSS'] = 'performance'; $L['SeriesS'] = 'no' }
-        'max'         { $L['DLSS'] = 'performance'; $L['SeriesS'] = 'yes'; $L['NoWide'] = 'yes' }
+    $n = "$($L['Profile'])".Trim().ToLower()
+    if ($BuiltinPresets.Contains($n)) {
+        $p = $BuiltinPresets[$n]
+        foreach ($k in 'DLSS', 'SeriesS', 'Resolution', 'NoWide') { if ($p.Contains($k)) { $L[$k] = $p[$k] } }
     }
     return $L
 }
