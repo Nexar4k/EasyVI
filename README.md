@@ -24,11 +24,16 @@ EasyVI sits in front of the runtime and handles the fiddly parts for you: it bui
 - **Shader warm-up and a cache that stays.** Shaders are built once before the game starts and kept for later launches, so the next start is quick and stutters much less.
 - **RAM preload.** It reads up to N GB of game data into the Windows file cache before launch, so streaming has less work to do in-game.
 - **Mods with a checker.** Each mod is a small `.ini` file. **Check mods now** reads the runtime's own log and the game's loaded DLLs, and reports every mod as `ACTIVE`, `NOT ACTIVE`, `SENT`, `OFF` or `GAME NOT RUNNING`.
-- **Runtimes page.** Keep several runtime builds side by side, each with its own shader cache, and switch between them without wiping anything.
-- **Speed profiles.** Quality / Balanced / Performance / Max, plus an FPS cap, frame generation, an FOV slider and a fullscreen toggle.
+- **Built-in build selection.** Keep several runtime builds side by side, each with its own shader cache. Switch from a dropdown on the PLAY page or manage them on the RUNTIMES page.
+- **Xbox Series X / S profiles.** Pick the full-detail Series X profile or the faster, softer Series S one.
+- **Graphics presets.** Ultra (DLAA), Quality, Balanced, Performance, Max and Steady 30, plus your own saved presets. You can also tune DLSS, resolution, ray tracing and HDR10 one by one.
+- **Ray tracing controls.** Turn on the runtime's native ray tracing and DLSS Ray Reconstruction. Both are experimental in current builds and are labelled that way.
+- **Live monitor with FPS tracking.** FPS, frame time, game RAM, graphics memory, CPU and GPU load, an FPS graph, and per-session stats (average, lowest, highest, % of time at 30+ and 60+), saved to `logs\sessions.csv`.
+- **Port watch.** Keep an eye on runtime builds on GitHub: new releases, commits and pull requests show as NEW until you've seen them.
+- **More options.** FPS cap, frame generation, an FOV slider and a fullscreen toggle.
 - **V-Cache pinning (optional).** On dual-CCD AMD X3D CPUs it can pin the game to the V-Cache cores at high priority.
 - **Crash detection.** If the game crashes, the hub says so and points you to the crash log.
-- **Custom UI.** Borderless dark window with a sunset title bar, round window buttons, raised buttons, custom dropdowns, steppers, toggles and a floating scroll bar.
+- **Custom UI.** Borderless dark window with a sunset title bar, round window buttons, raised buttons, custom dropdowns, steppers, toggles and slim floating scroll bars.
 - **Its own `EasyVI.exe`** with an icon and taskbar identity, built on your PC from the included C# source (no prebuilt binaries in this repo).
 - **Room to grow.** Add a mod by dropping an `.ini` into `mods\`. No code changes needed.
 
@@ -74,20 +79,44 @@ To see what is going on, open the **LOG** page, or run **`Play.bat`** to launch 
 
 | Page | What it does |
 |---|---|
-| **PLAY** | PLAY / Stop, the active runtime, game options (profile, FPS cap, frame gen, RAM preload, FOV) and launch toggles (warm-up, V-Cache pinning, fullscreen). |
+| **PLAY** | PLAY / Stop. Game options: build, graphics preset, your saved presets, FPS cap, frame gen, RAM preload, FOV. Graphics: console profile, DLSS, resolution, ray tracing, HDR. Launch toggles: warm-up, V-Cache pinning, fullscreen. |
 | **MODS** | Every mod in `mods\` with an on/off toggle. **Check mods now** verifies they are running. **New mod** creates a template. |
 | **RUNTIMES** | Add, rename, remove and switch runtime builds. Each one gets its own shader cache folder. |
+| **MONITOR** | Live FPS, frame time, game RAM, VRAM, CPU and GPU, a 2-minute FPS graph, runtime status and this session's stats. **Session history** opens every saved session. |
+| **WATCH** | Port watch: the repositories you follow, their latest release, commit and open pull requests, with NEW markers. **Check now**, **Mark all as seen**, **Open on GitHub**, and an automatic check every 6 hours. |
 | **LOG** | Launcher, warm-up, game and error logs in one place. |
-| **SETTINGS** | Paths, shader cache folder, log and settings shortcuts, and desktop shortcut creation. |
+| **SETTINGS** | Paths, shader cache folder, tools, desktop shortcut and a plain-language privacy summary. |
 
-### Profiles
+### Graphics presets
 
-| Profile | What it sets |
+| Preset | Console | DLSS | Resolution | Notes |
+|---|---|---|---|---|
+| Ultra | Series X | DLAA | 2560x1440 | Sharpest, slowest |
+| Quality | Series X | Quality | 2560x1440 | |
+| Balanced | Series X | Balanced | 2560x1440 | Good starting point |
+| Performance | Series X | Performance | 1080p → 1440p | |
+| Max | Series S | Performance | 1080p → 1440p | 16:9, ultrawide mods skipped. Lowest VRAM, most FPS |
+| Steady 30 | Series S | Performance | 1080p → 1440p | Max + a 30 FPS cap for even frame pacing |
+
+Changing any graphics option by hand switches the preset to **custom**. **Save as preset...** stores your current choices under a name, and they then appear in the preset list.
+
+### Ray tracing
+
+| Option | What it does |
 |---|---|
-| Quality | DLSS Quality |
-| Balanced | DLSS Balanced |
-| Performance | DLSS Performance |
-| Max | DLSS Performance + the runtime's low-spec mode + 16:9 (ultrawide mods skipped). Lowest VRAM use and highest FPS. |
+| Off | Recommended. |
+| Native RT | The game's own ray tracing through the runtime (`VICTORY_RT_NATIVE`). Experimental: it works in current builds, but expect very low FPS. |
+| Native RT + Ray Reconstruction | Adds DLSS Ray Reconstruction (`VICTORY_DLSS_RR`). Needs DLSS on. In current builds it only loads and doesn't change the picture yet. |
+
+### Monitor and FPS tracking
+
+FPS and frame time come from the runtime's own reporting (its window title, or its log as a fallback), not from an overlay or injected tool. The page says which source it's using. Memory and CPU come from Windows, and GPU load, temperature and card memory come from NVIDIA's `nvidia-smi` when it's installed with the driver.
+
+Every session of a minute or longer is added to `logs\sessions.csv` when the game closes, with the build, preset, console, DLSS, ray tracing, average / lowest / highest FPS, % of time at 30+ FPS, and peak RAM and VRAM. You can open it in Excel to compare builds and settings.
+
+### Port watch
+
+Add repositories on the WATCH page (as `owner/name` or a github.com link). For each one EasyVI shows the latest release, the latest commit on the main branch and the open pull requests. Anything that changed since you last looked is marked **NEW**, and the bottom bar of the hub says how many updates are waiting. Port watch never downloads or installs anything: when a build looks good, download it yourself and add it on the RUNTIMES page.
 
 ---
 
@@ -162,6 +191,10 @@ The hub edits this for you, but every key is documented inside the file. Useful 
 
 - `PreloadToRAMGB`: how much game data to preload (leave plenty of RAM free for the game).
 - `SettingsIniWins=yes`: the hub's resolution, DLSS and FPS choices override what was saved in the runtime's in-game F1 menu.
+- `RayTracing`: `off`, `native` or `native-rr`. `HDR`: `yes` / `no`.
+- `WatchAuto=yes`: port watch checks by itself every 6 hours.
+- `[presets]`: your saved graphics presets (`Name=DLSS:quality;SeriesS:no;...`).
+- `[watch]`: repositories for port watch, one per line (`owner/name=on`).
 - `[extra]`: any extra runtime switch, one per line (`VICTORY_NAME=VALUE`).
 
 ---
@@ -176,7 +209,8 @@ EasyVI\
 ├─ hub\
 │  ├─ Hub.ps1          The hub window (WinForms)
 │  ├─ Launch.ps1       Warm-up, preload, mods and launch
-│  ├─ Common.ps1       Shared settings, mods and checker code
+│  ├─ Common.ps1       Shared settings, presets, mods and checker code
+│  ├─ Extras.ps1       MONITOR and WATCH pages
 │  ├─ UI.cs            Custom controls (compiled to EasyVI.UI.dll on first run)
 │  ├─ EasyVI.cs        Source for EasyVI.exe (compiled on first run)
 │  ├─ EasyVI.ico       App icon
@@ -209,6 +243,17 @@ There is nothing to build by hand. On first run:
 - `hub\EasyVI.cs` → `EasyVI.exe` (via `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`)
 
 Both rebuild automatically when their source file is newer than the compiled file. Everything else is plain PowerShell 5.1 (ASCII, CRLF).
+
+---
+
+## Privacy
+
+- **No tracking.** EasyVI has no accounts, ads, analytics or telemetry, and it never sends anything about you or your PC anywhere.
+- **Port watch is the only part that goes online.** It reads public information from `api.github.com`, the same as opening a repository page in a browser. Its automatic check is **off by default**; turn it on or off on the WATCH page. GitHub sees a normal web request from your IP address, as with any website.
+- **Monitoring stays on your PC.** The MONITOR page reads Windows' own counters and the runtime's window title or log. Session history is saved locally in `logs\sessions.csv` and goes nowhere else.
+- **Logs contain personal paths.** Files in `logs\` include your Windows user name and folder paths. Check them, or remove those details, before posting them anywhere.
+- **No silent downloads.** The runtime sometimes asks to download files (for example upscaler libraries). EasyVI answers **no** automatically. The only download it starts is **Get FSR files**, and only when you click it.
+- **Separate programs.** The runtime and the game are separate programs with their own behaviour. EasyVI can't vouch for what they do. If you want to be sure, block them in Windows Firewall.
 
 ---
 
