@@ -12,7 +12,7 @@
 
 EasyVI sits in front of the runtime and handles the fiddly parts for you: it builds and keeps a shader cache before you play, preloads game data into RAM, loads your mods and confirms they are running, and lets you switch between runtime builds with one click. The console stays out of sight in the background.
 
-> EasyVI is a launcher only. It does **not** include a runtime, game files, keys or third-party DLLs. You provide your own runtime build and **your own legally dumped copy** of the game.
+> EasyVI is a launcher only. It does **not** include a runtime, game files, keys or third-party DLLs. You provide your own runtime build and **your own copy** of a game you legally own.
 
 <p align="center"><img src="docs/screenshot.png" alt="The EasyVI hub, PLAY page" width="90%"></p>
 
@@ -39,7 +39,7 @@ EasyVI sits in front of the runtime and handles the fiddly parts for you: it bui
 - Windows 10 or 11 (64-bit)
 - Windows PowerShell 5.1 (built in) and .NET Framework 4.x (built in)
 - A compatible runtime build (`victory.exe` or `victory-win10.exe`), obtained by you
-- Your own dumped game files
+- Game files from a copy you own
 - A recent GPU and driver that your runtime build supports
 
 ---
@@ -53,7 +53,7 @@ EasyVI sits in front of the runtime and handles the fiddly parts for you: it bui
    On first start the hub compiles its custom controls (`hub\EasyVI.UI.dll`) and `EasyVI.exe` using Windows' built-in C# compiler. This takes a few seconds and only happens once.
 4. Open the **SETTINGS** page and set:
    - **Runtime**: your `victory.exe`
-   - **Game program**: the game's main `.exe` from your dump
+   - **Game program**: the game's main `.exe` from your game files
    - **Game folder**: the folder that holds it
 5. Optional: click **Desktop shortcut** to get a shortcut with the EasyVI icon. After that, `EasyVI.exe` is the normal way to open the hub.
 
