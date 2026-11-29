@@ -202,6 +202,19 @@ Both rebuild automatically when their source file is newer than the compiled fil
 
 ---
 
+## Security
+
+EasyVI is plain, readable source code: PowerShell scripts, two small C# files compiled on your own PC, a `.vbs` launcher and `.bat` helpers. The repo contains no prebuilt executables or DLLs.
+
+The first release package (`EasyVI.zip`, 29 November 2026) was scanned on **VirusTotal: 0 / 64 security vendors flagged it as malicious.**
+
+- Report: [VirusTotal scan](https://www.virustotal.com/gui/file/e514a109324ddbe7f4d0ca469f37cbc8ccf18b90f42df30948bb755a9de9e522/detection)
+- SHA-256: `e514a109324ddbe7f4d0ca469f37cbc8ccf18b90f42df30948bb755a9de9e522`
+
+Any change to the files gives a different hash, so a later download or GitHub's own **Download ZIP** won't match this exact report. If you want to check for yourself, upload what you downloaded to [virustotal.com](https://www.virustotal.com/), or just read the scripts in `hub\`. They're short and commented.
+
+---
+
 ## Disclaimer
 
 EasyVI is an independent, unofficial project and is not affiliated with any game publisher, platform holder or runtime author. It ships no copyrighted game content, no runtime and no third-party binaries. Only use it with software you legally own.
