@@ -1,0 +1,19 @@
+# Built on first run
+EasyVI.exe
+EasyVI.new.exe
+hub/EasyVI.UI.dll
+*.old
+
+# Created at runtime
+logs/
+cache/
+cache-*/
+runtime/
+runtimes/
+
+# Never commit runtimes, game files or add-on binaries
+*.dll
+*.exe
+*.dmp
+mods/files/*
+!mods/files/README.txt
