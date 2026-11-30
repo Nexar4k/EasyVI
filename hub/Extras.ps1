@@ -584,7 +584,7 @@ $cardLive.Controls.Add($playLive)
 $right.Controls.Add($cardLive, 0, 1)
 $script:plScanAt = [datetime]::MinValue; $script:plScanText = '-'
 function Update-PlayLive($g) {
-    $running = [bool](@($g).Count)
+    $running = [bool](@($g | Where-Object { $_ }).Count)    # @($null).Count is 1
     $d = $mon.Data
     $plFps.Text = $(if ($running -and $d -and $null -ne $d.Fps) { Fmt-Num $d.Fps } else { '-' })
     $plFps.ForeColor = $(if ($running -and $d -and $null -ne $d.Fps) { if ($d.Fps -ge 59.5) { $green } elseif ($d.Fps -ge 29.5) { $cyan } else { $amber } } else { $fg })
