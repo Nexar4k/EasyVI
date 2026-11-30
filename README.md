@@ -54,13 +54,15 @@ EasyVI sits in front of the runtime and handles the fiddly parts for you: it bui
 1. Download **EasyVI.zip** from the [latest release](https://github.com/Nexar4k/EasyVI/releases/latest) (or **Code → Download ZIP**) and extract it to a short path, for example `C:\Games\EasyVI`.
 2. Put your runtime somewhere you will **leave it**, for example `C:\Games\EasyVI\runtime\victory.exe`.
    The graphics driver stores compiled shaders per program location, so moving the runtime later means one full shader rebuild.
-3. Double-click **`EasyVI Hub.vbs`**.
-   On first start the hub compiles its custom controls (`hub\EasyVI.UI.dll`) and `EasyVI.exe` using Windows' built-in C# compiler. This takes a few seconds and only happens once.
+3. Double-click **`Setup EasyVI.bat`** (once). It builds **`EasyVI.exe`** on your PC with Windows' built-in C# compiler (nothing is downloaded) and opens it.
+   From then on, just open **`EasyVI.exe`**. On its first start the hub also compiles its custom controls (`hub\EasyVI.UI.dll`), which takes a few seconds once.
 4. Open the **SETTINGS** page and set:
    - **Runtime**: your `victory.exe`
    - **Game program**: the game's main `.exe` from your game files
    - **Game folder**: the folder that holds it
-5. Optional: click **Desktop shortcut** to get a shortcut with the EasyVI icon. After that, `EasyVI.exe` is the normal way to open the hub.
+5. Optional: click **Desktop shortcut** on the SETTINGS page to get a shortcut to `EasyVI.exe` with the EasyVI icon.
+
+**Updating from an older version:** extract the new files over your EasyVI folder but **keep your own `settings.ini`**. If you still have `EasyVI Hub.vbs` from v1.1 or earlier, delete it; `EasyVI.exe` replaces it.
 
 ---
 
@@ -114,6 +116,20 @@ FPS and frame time come from the runtime's own reporting (its window title, or i
 
 Every session of a minute or longer is added to `logs\sessions.csv` when the game closes, with the build, preset, console, DLSS, ray tracing, average / lowest / highest FPS, % of time at 30+ FPS, and peak RAM and VRAM. You can open it in Excel to compare builds and settings.
 
+### Texture scan
+
+When a game session ends (or when you press **Scan latest log**), EasyVI reads the runtime's own log and sorts what went wrong:
+
+| Line on the card | Meaning | Fixable here? |
+|---|---|---|
+| Card was full (blank textures) | Texture uploads that found no room in graphics memory | Yes: a lighter preset, fewer apps open |
+| Textures not translated yet | Texture kinds the runtime cannot handle yet | No: runtime bug |
+| Effects not implemented | Pipeline types the game asks for that the runtime lacks | No: runtime bug |
+| Draws dropped per frame | Draws thrown away because their pipeline cannot be built (surfaces, lights, effects that never appear), from the runtime's once-a-second report | No: runtime bug, the best number for comparing builds |
+| Shaders built during play | Shaders not covered by the warm-up yet | Yes: keep the warm-up on, it learns your routes |
+
+Each number shows how it changed since your last scan. **Open report** gives the full breakdown, **Scan history** keeps every scan (`logs\scans.csv`), and **Make bug report** writes a ready-to-paste report for the runtime's developers with your Windows user name and PC name removed. The scan only reads logs; it never changes the game or the runtime.
+
 ### Port watch
 
 Add repositories on the WATCH page (as `owner/name` or a github.com link). For each one EasyVI shows the latest release, the latest commit on the main branch and the open pull requests. Anything that changed since you last looked is marked **NEW**, and the bottom bar of the hub says how many updates are waiting. Port watch never downloads or installs anything: when a build looks good, download it yourself and add it on the RUNTIMES page.
@@ -136,6 +152,7 @@ A mod is a plain text file in `mods\`. Files are loaded in name order, and anyth
 | `06-texture-budget.ini` | off | Larger texture budget (best on 12 GB+ GPUs). |
 | `07-fov-changer.ini` | off | Drives a third-party FOV add-on DLL (not included) from the FOV slider. |
 | `08-reflections-test.ini` | off | Experiment: turns off ambient specular to reduce white speckles. |
+| `09-shadow-fill.ini` | off | Brightens near-black shadows using the runtime's own light estimate (0.8; 0.5 is softer). |
 
 Switch names (`VICTORY_*`) depend on your runtime build. If a switch does nothing on your build, the checker reports it as `SENT` or `NOT ACTIVE`.
 
@@ -203,7 +220,8 @@ The hub edits this for you, but every key is documented inside the file. Useful 
 
 ```
 EasyVI\
-├─ EasyVI Hub.vbs      Start the hub (no console)
+├─ EasyVI.exe          The hub (built on your PC by Setup EasyVI.bat)
+├─ Setup EasyVI.bat    One-time setup: builds EasyVI.exe and opens it
 ├─ Play.bat            Launch in a visible console instead
 ├─ settings.ini        Your settings
 ├─ hub\
@@ -211,6 +229,8 @@ EasyVI\
 │  ├─ Launch.ps1       Warm-up, preload, mods and launch
 │  ├─ Common.ps1       Shared settings, presets, mods and checker code
 │  ├─ Extras.ps1       MONITOR and WATCH pages
+│  ├─ Scan.ps1         Texture scan (on the MONITOR page)
+│  ├─ Setup.ps1        Builds EasyVI.exe (used by Setup EasyVI.bat)
 │  ├─ UI.cs            Custom controls (compiled to EasyVI.UI.dll on first run)
 │  ├─ EasyVI.cs        Source for EasyVI.exe (compiled on first run)
 │  ├─ EasyVI.ico       App icon
@@ -231,7 +251,7 @@ EasyVI\
 - **A black screen or crash right after launch.** Turn off experimental mods (05, 06, 08) and anything you added to `[extra]`, then try again. See `logs\game-errors.log` and any `crash-*.log`.
 - **Mods show NOT ACTIVE.** Your runtime build may not support that switch, or the add-on DLL is missing from `mods\files\`.
 - **The taskbar icon is wrong after an update.** Run `ie4uinit -show` or sign out and back in. Windows caches icons.
-- **Windows SmartScreen warns about the scripts.** The `.vbs` and `.bat` files only start PowerShell with the scripts in `hub\`. Read them first if you're unsure.
+- **Windows SmartScreen warns about the scripts.** The `.bat` files only start PowerShell with the scripts in `hub\`. Read them first if you're unsure.
 
 ---
 
@@ -251,6 +271,7 @@ Both rebuild automatically when their source file is newer than the compiled fil
 - **No tracking.** EasyVI has no accounts, ads, analytics or telemetry, and it never sends anything about you or your PC anywhere.
 - **Port watch is the only part that goes online.** It reads public information from `api.github.com`, the same as opening a repository page in a browser. Its automatic check is **off by default**; turn it on or off on the WATCH page. GitHub sees a normal web request from your IP address, as with any website.
 - **Monitoring stays on your PC.** The MONITOR page reads Windows' own counters and the runtime's window title or log. Session history is saved locally in `logs\sessions.csv` and goes nowhere else.
+- **Bug reports are scrubbed.** Reports made by **Make bug report** have your Windows user name, user folder and PC name removed from every line. Still read them before posting.
 - **Logs contain personal paths.** Files in `logs\` include your Windows user name and folder paths. Check them, or remove those details, before posting them anywhere.
 - **No silent downloads.** The runtime sometimes asks to download files (for example upscaler libraries). EasyVI answers **no** automatically. The only download it starts is **Get FSR files**, and only when you click it.
 - **Separate programs.** The runtime and the game are separate programs with their own behaviour. EasyVI can't vouch for what they do. If you want to be sure, block them in Windows Firewall.
@@ -259,7 +280,7 @@ Both rebuild automatically when their source file is newer than the compiled fil
 
 ## Security
 
-EasyVI is plain, readable source code: PowerShell scripts, two small C# files compiled on your own PC, a `.vbs` launcher and `.bat` helpers. The repo contains no prebuilt executables or DLLs.
+EasyVI is plain, readable source code: PowerShell scripts, two small C# files compiled on your own PC, and `.bat` helpers. The repo contains no prebuilt executables or DLLs.
 
 The first release package (`EasyVI.zip`, 29 November 2026) was scanned on **VirusTotal: 0 / 64 security vendors flagged it as malicious.**
 
