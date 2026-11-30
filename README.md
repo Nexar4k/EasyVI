@@ -30,6 +30,8 @@ EasyVI sits in front of the runtime and handles the fiddly parts for you: it bui
 - **Ray tracing controls.** Turn on the runtime's native ray tracing and DLSS Ray Reconstruction. Both are experimental in current builds and are labelled that way.
 - **Live monitor with FPS tracking.** FPS, frame time, game RAM, graphics memory, CPU and GPU load, an FPS graph, and per-session stats (average, lowest, highest, % of time at 30+ and 60+), saved to `logs\sessions.csv`.
 - **Port watch.** Keep an eye on runtime builds on GitHub: new releases, commits and pull requests show as NEW until you've seen them.
+- **CONFIG page.** Every setting in `settings.ini` on one screen, grouped, with a dropdown, number box or path box for each. Changes are held until you press **Save changes**, and an **Edit as text** view is there for anything else.
+- **Live card on PLAY.** FPS, frame time, game RAM, VRAM, GPU load, this session's average and the last texture scan, without leaving the PLAY page.
 - **More options.** FPS cap, frame generation, an FOV slider and a fullscreen toggle.
 - **V-Cache pinning (optional).** On dual-CCD AMD X3D CPUs it can pin the game to the V-Cache cores at high priority.
 - **Crash detection.** If the game crashes, the hub says so and points you to the crash log.
@@ -81,13 +83,14 @@ To see what is going on, open the **LOG** page, or run **`Play.bat`** to launch 
 
 | Page | What it does |
 |---|---|
-| **PLAY** | PLAY / Stop. Game options: build, graphics preset, your saved presets, FPS cap, frame gen, RAM preload, FOV. Graphics: console profile, DLSS, resolution, ray tracing, HDR. Launch toggles: warm-up, V-Cache pinning, fullscreen. |
+| **PLAY** | PLAY / Stop, the runtime build dropdown, a one-line summary of how the game will start (with a **Change settings** button), and a **LIVE** card with the MONITOR basics. |
 | **MODS** | Every mod in `mods\` with an on/off toggle. **Check mods now** verifies they are running. **New mod** creates a template. |
 | **RUNTIMES** | Add, rename, remove and switch runtime builds. Each one gets its own shader cache folder. |
 | **MONITOR** | Live FPS, frame time, game RAM, VRAM, CPU and GPU, a 2-minute FPS graph, runtime status and this session's stats. **Session history** opens every saved session. |
 | **WATCH** | Port watch: the repositories you follow, their latest release, commit and open pull requests, with NEW markers. **Check now**, **Mark all as seen**, **Open on GitHub**, and an automatic check every 6 hours. |
 | **LOG** | Launcher, warm-up, game and error logs in one place. |
-| **SETTINGS** | Paths, shader cache folder, tools, desktop shortcut and a plain-language privacy summary. |
+| **CONFIG** | Every setting in `settings.ini` as a form: GAME, GRAPHICS, LAUNCH and PATHS, plus any other keys in the file. Changed values turn pink until you **Save changes** or **Discard changes**. **Save as preset...** / **Delete preset** live here, and **Edit as text...** opens the whole file in an editor. |
+| **SETTINGS** | Paths, shader cache folder, tools (including **Edit settings.ini as text**), desktop shortcut and a plain-language privacy summary. |
 
 ### Graphics presets
 
@@ -100,7 +103,7 @@ To see what is going on, open the **LOG** page, or run **`Play.bat`** to launch 
 | Max | Series S | Performance | 1080p → 1440p | 16:9, ultrawide mods skipped. Lowest VRAM, most FPS |
 | Steady 30 | Series S | Performance | 1080p → 1440p | Max + a 30 FPS cap for even frame pacing |
 
-Changing any graphics option by hand switches the preset to **custom**. **Save as preset...** stores your current choices under a name, and they then appear in the preset list.
+Pick a preset and change anything else on the **CONFIG** page; a built-in preset sets console, DLSS and resolution when it's chosen and again at launch, while **custom** uses your own values. **Save as preset...** (CONFIG > GAME) stores the current choices under a name, and they then appear in the preset list.
 
 ### Ray tracing
 
@@ -128,7 +131,7 @@ When a game session ends (or when you press **Scan latest log**), EasyVI reads t
 | Draws dropped per frame | Draws thrown away because their pipeline cannot be built (surfaces, lights, effects that never appear), from the runtime's once-a-second report | No: runtime bug, the best number for comparing builds |
 | Shaders built during play | Shaders not covered by the warm-up yet | Yes: keep the warm-up on, it learns your routes |
 
-Each number shows how it changed since your last scan. **Open report** gives the full breakdown, **Scan history** keeps every scan (`logs\scans.csv`), and **Make bug report** writes a ready-to-paste report for the runtime's developers with your Windows user name and PC name removed. The scan only reads logs; it never changes the game or the runtime.
+Each number shows how it changed since your last scan. If the session ended in a crash, the scan says so, and the bug report adds the crash line, the steps that led to it and the names of the crash files (attach the `.dmp`). **Open report** gives the full breakdown, **Scan history** keeps every scan (`logs\scans.csv`), and **Make bug report** writes a ready-to-paste report for the runtime's developers with your Windows user name and PC name removed. The scan only reads logs; it never changes the game or the runtime.
 
 ### Port watch
 
@@ -228,7 +231,8 @@ EasyVI\
 │  ├─ Hub.ps1          The hub window (WinForms)
 │  ├─ Launch.ps1       Warm-up, preload, mods and launch
 │  ├─ Common.ps1       Shared settings, presets, mods and checker code
-│  ├─ Extras.ps1       MONITOR and WATCH pages
+│  ├─ Extras.ps1       MONITOR and WATCH pages, and the LIVE card on PLAY
+│  ├─ Config.ps1       CONFIG page (settings.ini as a form)
 │  ├─ Scan.ps1         Texture scan (on the MONITOR page)
 │  ├─ Setup.ps1        Builds EasyVI.exe (used by Setup EasyVI.bat)
 │  ├─ UI.cs            Custom controls (compiled to EasyVI.UI.dll on first run)
