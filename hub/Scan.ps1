@@ -144,6 +144,36 @@ function Hide-Personal($text) {
     return $t
 }
 
+# The runtime writes crash-*.log (+ .dmp) next to victory.exe when the game crashes. Find the one for this session.
+function Get-CrashInfo($r) {
+    try {
+        $exe = "$((Read-Settings).launcher['RuntimeExe'])"; if (-not $exe) { return $null }
+        $dir = Split-Path -Parent $exe
+        $since = [datetime]::MinValue
+        if ($r.Start) { $since = [datetime]::SpecifyKind([datetime]::ParseExact($r.Start, 'yyyy-MM-ddTHH:mm:ss', $null), 'Utc').ToLocalTime().AddMinutes(-1) }
+        $f = Get-ChildItem -LiteralPath $dir -Filter 'crash-*.log' -File -ErrorAction SilentlyContinue |
+             Where-Object { $_.LastWriteTime -ge $since } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $f) { return $null }
+        $fs = [System.IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite')
+        try {
+            $take = [int][math]::Min($fs.Length, 262144); [void]$fs.Seek($fs.Length - $take, 'Begin')
+            $buf = New-Object byte[] $take; [void]$fs.Read($buf, 0, $take)
+            $tail = [System.Text.Encoding]::UTF8.GetString($buf) -replace "\x1b\[[0-9;]*m", ''
+        } finally { $fs.Close() }
+        $lines = $tail -split "`r?`n"
+        $at = -1
+        for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i] -match 'unhandled exception|host GPU failure') { $at = $i; if ($lines[$i] -match 'unhandled exception') { break } } }
+        if ($at -lt 0) { return $null }
+        $block = New-Object System.Collections.Generic.List[string]
+        $block.Add($lines[$at].Trim())
+        for ($j = $at + 1; $j -lt [math]::Min($lines.Count, $at + 12); $j++) { if ($lines[$j] -match '^\s+(#\d|r[a-z0-9]{1,2} 0x|crash files)') { $block.Add($lines[$j].TrimEnd()) } else { break } }
+        $dmp = [System.IO.Path]::ChangeExtension($f.FullName, '.dmp')
+        $first = $lines[$at] -replace '^.*?(unhandled exception|host GPU failure)', '$1'
+        return @{ File = $f.FullName; Dmp = $(if (Test-Path -LiteralPath $dmp) { $dmp } else { '' }); Summary = $first.Trim(); Block = $block.ToArray()
+                  GpuLost = ($tail -match 'device removed') }
+    } catch { return $null }
+}
+
 # Plain-language verdicts from a result
 function Get-ScanVerdict($r) {
     $v = New-Object System.Collections.Generic.List[string]
@@ -164,6 +194,8 @@ function Get-ScanVerdict($r) {
     if ($r.Dropped -gt 0) { $v.Add("RUNTIME BUG: $($r.Dropped) draws were dropped because the runtime could not build them - those surfaces or effects are missing on screen.") }
     if ($r.NotImpl -gt 0) { $v.Add("RUNTIME BUG: $($r.NotImpl) times the game asked for an effect the runtime has not implemented yet (missing effects or surfaces).") }
     if ($r.LiveShaders -gt 50) { $v.Add("WARM-UP: $($r.LiveShaders) shaders were built during play. Leave 'Build recorded shaders' on - the next launch will include them.") }
+    $cr = Get-CrashInfo $r
+    if ($cr) { $v.Add("CRASH: the game stopped - $($cr.Summary)$(if ($cr.GpuLost) { ' (the graphics card then dropped out too)' }). Make bug report includes the details; attach the .dmp file from the runtime folder to the issue.") }
     if (-not $v.Count) { $v.Add('No texture problems found in this log.') }
     return $v
 }
@@ -228,6 +260,13 @@ function Write-BugReport($r) {
     foreach ($g in @($r.Groups | Where-Object { $_.Cat -ne 'Other' -and $_.Cat -ne 'Handled by the runtime' } | Select-Object -First 12)) {
         $o.Add("**$($g.N)x** ``$($g.Target)`` - $(Hide-Personal $g.Msg)")
         $o.Add('```'); $o.Add((Hide-Personal $g.Sample)); $o.Add('```')
+    }
+    $cr = Get-CrashInfo $r
+    if ($cr) {
+        $o.Add(''); $o.Add('### Crash'); $o.Add('')
+        $o.Add("The session ended in a crash$(if ($cr.GpuLost) { '; the host GPU device was removed afterwards' }).")
+        $o.Add('```'); foreach ($x in $cr.Block) { $o.Add($x) }; $o.Add('```')
+        $o.Add("Crash files: ``$(Split-Path $cr.File -Leaf)``" + $(if ($cr.Dmp) { " and ``$(Split-Path $cr.Dmp -Leaf)`` (attach the .dmp)" } else { '' }))
     }
     $o.Add(''); $o.Add('_Made with EasyVI texture scan. User name and PC name removed._')
     $file = Join-Path $LogDir ('bug-report-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.md')

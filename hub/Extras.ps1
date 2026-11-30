@@ -416,6 +416,8 @@ $WatchFetcher = {
     $ErrorActionPreference = 'Stop'
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
     $h = @{ 'User-Agent' = 'EasyVI-PortWatch'; 'Accept' = 'application/vnd.github+json' }
+    # Windows PowerShell 5.1 hands back a JSON list as ONE object; foreach unpacks it into separate items
+    function Get-List($uri) { $items = New-Object System.Collections.Generic.List[object]; foreach ($i in (Invoke-RestMethod -Uri $uri -Headers $h -TimeoutSec 20 -UseBasicParsing)) { if ($null -ne $i) { $items.Add($i) } }; return ,$items }
     $out = @{}
     foreach ($r in $repos) {
         $o = @{ Repo = $r; Error = ''; Release = ''; ReleaseDate = ''; ReleaseUrl = ''; Commit = ''; CommitMsg = ''; CommitDate = ''
@@ -424,19 +426,22 @@ $WatchFetcher = {
             $info = Invoke-RestMethod -Uri "https://api.github.com/repos/$r" -Headers $h -TimeoutSec 20 -UseBasicParsing
             $branch = "$($info.default_branch)"
             try {
-                $rel = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$r/releases?per_page=1" -Headers $h -TimeoutSec 20 -UseBasicParsing)
+                $rel = Get-List "https://api.github.com/repos/$r/releases?per_page=1"
                 if ($rel.Count -and $rel[0]) { $o.Release = "$($rel[0].tag_name)"; $o.ReleaseDate = "$($rel[0].published_at)"; $o.ReleaseUrl = "$($rel[0].html_url)" }
             } catch { }
-            $c = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$r/commits?per_page=1&sha=$branch" -Headers $h -TimeoutSec 20 -UseBasicParsing)
+            $c = Get-List "https://api.github.com/repos/$r/commits?per_page=1&sha=$branch"
             if ($c.Count -and $c[0]) {
                 $o.Commit = "$($c[0].sha)"; if ($o.Commit.Length -gt 7) { $o.Commit = $o.Commit.Substring(0, 7) }
                 $o.CommitMsg = (("$($c[0].commit.message)" -split "`n")[0]).Trim()
                 $o.CommitDate = "$($c[0].commit.committer.date)"
             }
-            $pr = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$r/pulls?state=open&per_page=50&sort=created&direction=desc" -Headers $h -TimeoutSec 20 -UseBasicParsing)
-            $pr = @($pr | Where-Object { $_ -and $_.number })
+            $prAll = Get-List "https://api.github.com/repos/$r/pulls?state=open&per_page=50&sort=created&direction=desc"
+            $pr = @($prAll | Where-Object { $_.number })                                             # a variable unrolls item by item
             $o.Prs = $pr.Count
-            if ($pr.Count) { $o.PrTop = "#$($pr[0].number) $($pr[0].title)"; $o.PrTopNum = [int]$pr[0].number; $o.PrUrl = "$($pr[0].html_url)" }
+            if ($pr.Count) {
+                $top = $pr | Sort-Object { [int]$_.number } -Descending | Select-Object -First 1      # newest = highest number
+                $o.PrTop = "#$($top.number) $($top.title)"; $o.PrTopNum = [int]$top.number; $o.PrUrl = "$($top.html_url)"
+            }
         } catch { $o.Error = $_.Exception.Message }
         $out[$r] = $o
     }
@@ -548,9 +553,67 @@ $btnWDel.Add_Click({
 $chkWAuto.Checked = ((Read-Settings).launcher['WatchAuto'] -eq 'yes')
 $chkWAuto.Add_CheckedChanged({ Set-Setting 'WatchAuto' $(if ($chkWAuto.Checked) { 'yes' } else { 'no' }) })
 
+
+# ============================================================ PLAY page: the MONITOR basics
+$playLive = New-Object System.Windows.Forms.TableLayoutPanel
+$playLive.AutoSize = $true; $playLive.ColumnCount = 4; $playLive.Dock = 'Top'; $playLive.BackColor = [System.Drawing.Color]::Transparent
+for ($i = 0; $i -lt 4; $i++) { [void]$playLive.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 25))) }
+$plHead = New-Label 'LIVE' $fg $fHead; $plHead.Margin = Pad 4 0 4 6
+$playLive.Controls.Add($plHead, 0, 0); $playLive.SetColumnSpan($plHead, 4)
+function New-MiniStat($title, $col) {
+    $f = New-Object System.Windows.Forms.FlowLayoutPanel
+    $f.FlowDirection = 'TopDown'; $f.AutoSize = $true; $f.WrapContents = $false; $f.BackColor = [System.Drawing.Color]::Transparent; $f.Margin = Pad 4 0 8 4
+    $t = New-Label $title $dim $fSub; $t.Margin = Pad 0 0 0 0
+    $v = New-Label '-' $fg $fHead; $v.Margin = Pad 0 2 0 0
+    $f.Controls.AddRange(@($t, $v)); $playLive.Controls.Add($f, $col, 1)
+    return $v
+}
+$plFps = New-MiniStat 'FPS' 0
+$plMs  = New-MiniStat 'FRAME TIME' 1
+$plRam = New-MiniStat 'GAME RAM' 2
+$plVr  = New-MiniStat 'VRAM' 3
+$plKv = New-KVTable; $plKv.Margin = Pad 0 4 0 0; $plKv.RowCount = 0
+$plGpu  = Add-KV $plKv 'GPU'
+$plSess = Add-KV $plKv 'This session'
+$plLast = Add-KV $plKv 'Last session'
+$plScan = Add-KV $plKv 'Last texture scan'
+foreach ($v in $plGpu, $plSess, $plLast, $plScan) { $v.MaximumSize = New-Object System.Drawing.Size(560, 0) }    # one line each
+$playLive.Controls.Add($plKv, 0, 2); $playLive.SetColumnSpan($plKv, 4)
+$cardLive = New-Card; $cardLive.Dock = 'Fill'; $cardLive.AutoSize = $true; $cardLive.AutoSizeMode = 'GrowAndShrink'
+$cardLive.Controls.Add($playLive)
+$right.Controls.Add($cardLive, 0, 1)
+$script:plScanAt = [datetime]::MinValue; $script:plScanText = '-'
+function Update-PlayLive($g) {
+    $running = [bool](@($g).Count)
+    $d = $mon.Data
+    $plFps.Text = $(if ($running -and $d -and $null -ne $d.Fps) { Fmt-Num $d.Fps } else { '-' })
+    $plFps.ForeColor = $(if ($running -and $d -and $null -ne $d.Fps) { if ($d.Fps -ge 59.5) { $green } elseif ($d.Fps -ge 29.5) { $cyan } else { $amber } } else { $fg })
+    $plMs.Text = $(if ($running -and $d -and $null -ne $d.Ms) { (Fmt-Num $d.Ms) + ' ms' } else { '-' })
+    $plRam.Text = $(if ($running -and $d) { Fmt-GB $d.RamWS } else { '-' })
+    $plVr.Text = $(if ($running -and $d -and $null -ne $d.Vram) { Fmt-GB $d.Vram } elseif ($d -and $null -ne $d.GpuUsed) { Fmt-GB $d.GpuUsed } else { '-' })
+    $plGpu.Text = $(if ($d -and $null -ne $d.GpuUtil) { "$(Fmt-Num $d.GpuUtil '0') % busy, $(Fmt-Num $d.GpuTemp '0') C" + $(if ($null -ne $d.GpuTotal) { ",  card memory $(Fmt-GB $d.GpuUsed) of $(Fmt-GB $d.GpuTotal)" } else { '' }) } else { '-' })
+    $ss = Get-SessionStats
+    $plSess.Text = $(if ($running -and $ss) { "average $(Fmt-Num $ss.Avg) FPS, $(Fmt-Num $ss.P30 '0') % of the time at 30+" } elseif ($running) { 'starting...' } else { 'game not running' })
+    $plLast.Text = $(if ($script:lastSummary) { $script:lastSummary } else {
+        try { $rows = @(Import-Csv -LiteralPath $SessionsCsv); if ($rows.Count) { $x = $rows[$rows.Count - 1]; "$($x.Date)  -  $($x.Minutes) min, avg $($x.AvgFPS) FPS, $($x.PctAt30)% at 30+" } else { '-' } } catch { '-' } })
+    if (((Get-Date) - $script:plScanAt).TotalSeconds -gt 20) {
+        $script:plScanAt = Get-Date
+        try {
+            $csv = Join-Path $LogDir 'scans.csv'
+            $rows = @(Import-Csv -LiteralPath $csv)
+            if ($rows.Count) {
+                $x = $rows[$rows.Count - 1]
+                $script:plScanText = "$($x.Date)  -  " + $(if ($x.PSObject.Properties['DroppedPerFrame'] -and "$($x.DroppedPerFrame)" -ne '') { "$($x.DroppedPerFrame) draws dropped per frame, " } else { '' }) + "$($x.LiveShaders) shaders built during play"
+            }
+        } catch { }
+    }
+    $plScan.Text = $script:plScanText
+}
+
 # ============================================================ hooks called by Hub.ps1
 function Update-Extras($g) {
     Update-Monitor $g
+    if ($script:currentPage -eq 'PLAY') { try { Update-PlayLive $g } catch { } }
     if ($script:ScanOk) { Update-Scan }
     if ($watchSync.Done) { Finish-WatchCheck }
     # auto-check: at start, then every 6 hours (only while the game is not running)
@@ -562,10 +625,13 @@ function Update-Extras($g) {
     if ($script:watchNew -gt 0 -and -not @($g).Count -and $lblStatus.Text -like 'READY*') {
         $lblStatus.Text = $lblStatus.Text + "      |      PORT WATCH: $($script:watchNew) build update$(if ($script:watchNew -gt 1) { 's' })"
     }
+    if ($script:BenchOk) { Update-Bench $g }
 }
 function Show-Extras($name) {
     if ($name -eq 'WATCH') { Fill-WatchGrid }
     if ($name -eq 'MONITOR') { Update-Monitor (Get-GameProcess) }
+    if ($name -eq 'PLAY') { Update-PlayLive (Get-GameProcess) }
+    if ($name -eq 'BENCHMARK' -and $script:BenchOk) { Set-BenchHelp; Fill-BenchGrid }
 }
 function Stop-Extras {
     $mon.Stop = $true

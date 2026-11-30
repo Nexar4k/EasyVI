@@ -224,6 +224,13 @@ $dragHandler = {
     param($s, $e)
     if ($e.Button -ne 'Left') { return }
     if ($e.Clicks -eq 2) { Toggle-Max; return }
+    if ($script:isMax -and $script:normalBounds) {
+        # dragging a maximised window: back to its normal size, under the mouse, then move it
+        $cur = [System.Windows.Forms.Cursor]::Position
+        $w = $script:normalBounds.Width; $ratio = ($cur.X - $form.Left) / [double][math]::Max(1, $form.Width)
+        $script:isMax = $false; Set-Glyph $btnMax 0xE922
+        $form.Bounds = New-Object System.Drawing.Rectangle(([int]($cur.X - $w * $ratio)), ($cur.Y - 20), $w, $script:normalBounds.Height)
+    }
     [void][EasyVI.Native]::ReleaseCapture()
     [void][EasyVI.Native]::SendMessage($form.Handle, 0xA1, 2, 0)      # move the window
 }
@@ -266,11 +273,17 @@ $winBar.Controls.AddRange(@($btnClose, $btnMax, $btnMin))
 $header.Controls.Add($winBar)
 $header.Add_Layout({ $winBar.Location = New-Object System.Drawing.Point(($header.ClientSize.Width - $winBar.Width), 0) })
 function Set-Glyph($btn, $glyph) { $btn.Tag.Glyph = [string][char]$glyph; $btn.Invalidate() }
+# Maximise by hand: fill the screen's working area (so the taskbar stays visible) and remember the old size.
+# (Form.MaximizedBounds can't be set from PowerShell, and a borderless window maximised by Windows covers the taskbar.)
+$script:isMax = $false; $script:normalBounds = $null
 function Toggle-Max {
-    if ($form.WindowState -eq 'Maximized') { $form.WindowState = 'Normal'; Set-Glyph $btnMax 0xE922 }
-    else {
-        $form.MaximizedBounds = [System.Windows.Forms.Screen]::FromHandle($form.Handle).WorkingArea   # keep the taskbar visible
-        $form.WindowState = 'Maximized'; Set-Glyph $btnMax 0xE923
+    if ($script:isMax) {
+        if ($script:normalBounds) { $form.Bounds = $script:normalBounds }
+        $script:isMax = $false; Set-Glyph $btnMax 0xE922
+    } else {
+        $script:normalBounds = $form.Bounds
+        $form.Bounds = [System.Windows.Forms.Screen]::FromHandle($form.Handle).WorkingArea
+        $script:isMax = $true; Set-Glyph $btnMax 0xE923
     }
 }
 $btnMin.Add_Click({ $form.WindowState = 'Minimized' })
@@ -283,7 +296,7 @@ $nav.Dock = 'Top'; $nav.Height = 50; $nav.BackColor = $panel; $nav.Padding = Pad
 $pages = [ordered]@{}
 $navButtons = @{}
 $nav.Height = 58; $nav.Padding = Pad 14 9 0 0
-foreach ($name in 'PLAY', 'MODS', 'RUNTIMES', 'MONITOR', 'WATCH', 'LOG', 'SETTINGS') {
+foreach ($name in 'PLAY', 'MODS', 'RUNTIMES', 'MONITOR', 'WATCH', 'CONFIG', 'LOG', 'SETTINGS') {
   if ($script:Fancy) {
     $b = New-Object EasyVI.UI.TabPill
     $b.Text = $name; $b.AutoSize = $true; $b.Margin = Pad 0 0 8 0; $b.Tag = $name
@@ -310,6 +323,7 @@ function Show-Page($name) {
     if ($name -eq 'MODS' -and (Get-Command Fill-Mods -ErrorAction SilentlyContinue)) { Fill-Mods; if (Get-GameProcess) { Check-Mods } }
     if ($name -eq 'RUNTIMES' -and (Get-Command Fill-Runtimes -ErrorAction SilentlyContinue)) { Fill-Runtimes }
     if ($script:ExtrasOk) { try { Show-Extras $name } catch { Log-Hub "Show-Extras: $($_.Exception.Message)" } }
+    if ($name -eq 'CONFIG' -and $script:ConfigOk) { try { Show-Config } catch { Log-Hub "Show-Config: $($_.Exception.Message)" } }
     foreach ($k in $pages.Keys) { $pages[$k].Visible = ($k -eq $name) }
     foreach ($k in $navButtons.Keys) {
         if ($script:Fancy) { $navButtons[$k].Active = ($k -eq $name) }
@@ -332,7 +346,7 @@ $grip = New-Object System.Windows.Forms.Label
 $grip.Size = New-Object System.Drawing.Size(18, 18); $grip.Anchor = 'Bottom,Right'; $grip.Cursor = 'SizeNWSE'
 $grip.Text = [string][char]0xE7FD; $grip.Font = $fIcons; $grip.ForeColor = $dim
 $grip.Add_MouseDown({ param($s, $e)
-    if ($e.Button -ne 'Left' -or $form.WindowState -eq 'Maximized') { return }
+    if ($e.Button -ne 'Left' -or $script:isMax) { return }
     [void][EasyVI.Native]::ReleaseCapture(); [void][EasyVI.Native]::SendMessage($form.Handle, 0xA1, 17, 0) })  # resize
 $footer.Controls.AddRange(@($lblStatus, $bar, $grip))
 $footer.Add_Layout({
@@ -368,9 +382,8 @@ $btnPlay.Text = 'PLAY'; $btnPlay.Font = $fPlay; $btnPlay.Size = New-Object Syste
 $btnStop = New-Button 'Stop game'
 if ($script:Fancy) { $btnStop.Kind = 'Stop' }
 $btnStop.AutoSize = $false; $btnStop.Size = New-Object System.Drawing.Size(266, 48); $btnStop.Margin = Pad 0 0 0 4
-$playHelp = New-Label ("PLAY builds your recorded shaders, preloads game files, then starts the game with the mods ticked on the MODS page.`r`n`r`n" +
-                       "Everything runs in the background - progress shows at the bottom of this window and on the LOG page.`r`n`r`n" +
-                       "In game: F3 shows FPS, F1 opens the runtime's own menu.") $dim $fSmall 260
+$playHelp = New-Label ("PLAY builds your shaders, preloads the game files and starts the game with your mods. Progress shows at the bottom.`r`n`r`n" +
+                       "In game: F3 shows FPS, F1 opens the runtime's menu.") $dim $fSmall 260
 $playHelp.Margin = Pad 0 16 0 0
 $lblRuntime = New-Label 'Runtime: ...' $cyan $fBold 260
 $lblRuntime.Margin = Pad 0 14 0 0
@@ -379,101 +392,47 @@ $cardLeft = New-Card; $cardLeft.Dock = 'Fill'; $cardLeft.AutoSize = $true; $card
 $cardLeft.Margin = Pad 0 0 18 0; $cardLeft.Controls.Add($left)
 $playGrid.Controls.Add($cardLeft, 0, 0)
 
+# Right side: quick start (build + current setup) and, from Extras.ps1, a live card with the MONITOR basics.
+# Every setting itself lives on the CONFIG page - nothing here doubles it.
+$right = New-Object System.Windows.Forms.TableLayoutPanel
+$right.Dock = 'Fill'; $right.AutoSize = $true; $right.ColumnCount = 1; $right.BackColor = [System.Drawing.Color]::Transparent
+[void]$right.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))
 $opts = New-Object System.Windows.Forms.TableLayoutPanel
 $opts.AutoSize = $true; $opts.ColumnCount = 2; $opts.Dock = 'Top'; $opts.BackColor = [System.Drawing.Color]::Transparent
 [void]$opts.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))
 [void]$opts.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('AutoSize')))
-$right = New-Object System.Windows.Forms.TableLayoutPanel
-$right.Dock = 'Fill'; $right.AutoSize = $true; $right.ColumnCount = 1; $right.BackColor = [System.Drawing.Color]::Transparent
-[void]$right.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))
-$cardOpts = New-Card; $cardOpts.Dock = 'Fill'; $cardOpts.AutoSize = $true; $cardOpts.AutoSizeMode = 'GrowAndShrink'; $cardOpts.Margin = Pad 0 0 0 16
+$cardOpts = New-Card; $cardOpts.Dock = 'Fill'; $cardOpts.AutoSize = $true; $cardOpts.AutoSizeMode = 'GrowAndShrink'; $cardOpts.Margin = Pad 0 0 0 12
 $cardOpts.Controls.Add($opts)
-$launch = New-Object System.Windows.Forms.FlowLayoutPanel
-$launch.FlowDirection = 'TopDown'; $launch.AutoSize = $true; $launch.WrapContents = $false; $launch.Dock = 'Top'
-$launch.BackColor = [System.Drawing.Color]::Transparent
-$cardLaunch = New-Card; $cardLaunch.Dock = 'Fill'; $cardLaunch.AutoSize = $true; $cardLaunch.AutoSizeMode = 'GrowAndShrink'
-$cardLaunch.Controls.Add($launch)
-$gfx = New-Object System.Windows.Forms.TableLayoutPanel
-$gfx.AutoSize = $true; $gfx.ColumnCount = 2; $gfx.Dock = 'Top'; $gfx.BackColor = [System.Drawing.Color]::Transparent
-[void]$gfx.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))
-[void]$gfx.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('AutoSize')))
-$cardGfx = New-Card; $cardGfx.Dock = 'Fill'; $cardGfx.AutoSize = $true; $cardGfx.AutoSizeMode = 'GrowAndShrink'; $cardGfx.Margin = Pad 0 0 0 16
-$cardGfx.Controls.Add($gfx)
-$right.Controls.Add($cardOpts, 0, 0); $right.Controls.Add($cardGfx, 0, 1); $right.Controls.Add($cardLaunch, 0, 2)
+$right.Controls.Add($cardOpts, 0, 0)
 $playGrid.Controls.Add($right, 1, 0)
 
-$secHead = New-Label 'GAME OPTIONS' $fg $fHead; $secHead.Margin = Pad 4 0 4 10
+$secHead = New-Label 'QUICK START' $fg $fHead; $secHead.Margin = Pad 4 0 4 6
 $opts.Controls.Add($secHead, 0, 0); $opts.SetColumnSpan($secHead, 2)
-$gfxHead = New-Label 'GRAPHICS' $fg $fHead; $gfxHead.Margin = Pad 4 0 4 10
-$gfx.Controls.Add($gfxHead, 0, 0); $gfx.SetColumnSpan($gfxHead, 2)
-$script:optRows = @{ opts = 1; gfx = 1 }
-function Add-Opt($text, $control, $hint, $where = 'opts') {
-    $table = if ($where -eq 'gfx') { $gfx } else { $opts }
-    $r = $script:optRows[$where]
+$script:optRows = 1
+function Add-Opt($text, $control, $hint) {
+    $r = $script:optRows
     $stack = New-Object System.Windows.Forms.FlowLayoutPanel
     $stack.FlowDirection = 'TopDown'; $stack.AutoSize = $true; $stack.WrapContents = $false
-    $stack.BackColor = [System.Drawing.Color]::Transparent; $stack.Margin = Pad 0 4 16 8; $stack.Anchor = 'Left'
+    $stack.BackColor = [System.Drawing.Color]::Transparent; $stack.Margin = Pad 0 2 16 4; $stack.Anchor = 'Left'
     $l1 = New-Label $text $fg $fBold; $l1.Margin = Pad 4 0 4 2
-    $l2 = New-Label $hint $dim $fSmall 330; $l2.Margin = Pad 4 0 4 0
+    $l2 = New-Label $hint $dim $fSmall 440; $l2.Margin = Pad 4 0 4 0
     $stack.Controls.AddRange(@($l1, $l2))
-    $table.Controls.Add($stack, 0, $r)
+    $opts.Controls.Add($stack, 0, $r)
     $control.Anchor = 'Right'
-    $table.Controls.Add($control, 1, $r)
-    $script:optRows[$where] = $r + 1
+    $opts.Controls.Add($control, 1, $r)
+    $script:optRows = $r + 1
+    return $l2
 }
 # Replace a dropdown's items (works for the custom and the standard control)
 function Set-ComboItems($c, $items) {
     if ($script:Fancy) { $c.SelectedIndex = -1; $c.SetItems([object[]]$items) }
     else { $c.Items.Clear(); [void]$c.Items.AddRange([object[]]$items) }
 }
-# Value lists behind the dropdowns (what goes into settings.ini) and what the dropdowns show
-$conVals  = @('no', 'yes');                     $conText  = @('Series X (full detail)', 'Series S (faster, softer)')
-$dlssVals = @('dlaa', 'quality', 'balanced', 'performance', 'off')
-$dlssText = @('DLAA (native, sharpest)', 'quality', 'balanced', 'performance', 'off')
-$resVals  = @('1440', '1080to1440', '4k');      $resText  = @('2560x1440', '1080p upscaled to 1440p', '3840x2160 (4K)')
-$rtVals   = @('off', 'native', 'native-rr');    $rtText   = @('off (recommended)', 'native RT (experimental)', 'native RT + Ray Reconstruction')
-$hdrVals  = @('no', 'yes');                     $hdrText  = @('off', 'HDR10 (Windows HDR on)')
-function Select-Val($combo, $vals, $v, $def) {
-    $i = [array]::IndexOf([object[]]$vals, [object]"$v")
-    if ($i -lt 0) { $i = [array]::IndexOf([object[]]$vals, [object]"$def") }
-    $combo.SelectedIndex = $i
-}
-function Get-Val($combo, $vals) { $i = $combo.SelectedIndex; if ($i -lt 0) { return $vals[0] }; return $vals[$i] }
-
 $cbBuild = New-Combo @('...') 240
-Add-Opt 'Runtime build' $cbBuild 'Switch builds here; add new ones on the RUNTIMES page. Each build keeps its own shader cache.'
-$cbProfile = New-Combo @('balanced') 240
-Add-Opt 'Graphics preset' $cbProfile 'ultra = sharpest ... max = most FPS. steady 30 = max + a 30 FPS cap. custom = your own picks below.'
-$presetBar = New-Flow; $presetBar.WrapContents = $false
-$btnPresetSave = New-Button 'Save as preset...'; $btnPresetDel = New-Button 'Delete preset'
-$presetBar.Controls.AddRange(@($btnPresetSave, $btnPresetDel))
-Add-Opt 'Your presets' $presetBar 'Save the current graphics choices under a name, or delete a saved one.'
-$cbFps = New-Combo @('0 (no cap)', '30', '40', '45', '50', '60') 240
-Add-Opt 'FPS cap' $cbFps 'Set a little below your usual FPS for steadier motion'
-$cbFg = New-Combo @('set in F1 menu', 'force FSR 3 x2') 240
-Add-Opt 'Frame generation' $cbFg 'Adds input lag and graphics memory; best left off on 10 GB cards or less'
-$numPre = New-Num 0 48
-Add-Opt 'Preload into RAM (GB)' $numPre 'Game files loaded into memory before start'
-$numFov = New-Num 0.5 2 2 0.05
-Add-Opt 'Field of view' $numFov '1.00 = normal, 1.20 = 20% wider (needs the FOV mod)'
-
-$cbConsole = New-Combo $conText 240
-Add-Opt 'Console profile' $cbConsole 'Which Xbox the runtime imitates. Series S renders 1280x720 inside: more FPS, softer picture.' 'gfx'
-$cbDlss = New-Combo $dlssText 240
-Add-Opt 'DLSS' $cbDlss 'Upscaling. DLAA = native resolution (slowest); performance = most FPS.' 'gfx'
-$cbRes = New-Combo $resText 240
-Add-Opt 'Resolution' $cbRes 'Output size. Ignored while an ultrawide mod is on.' 'gfx'
-$cbRt = New-Combo $rtText 240
-Add-Opt 'Ray tracing' $cbRt 'The game''s own ray tracing. Experimental in current builds: it works, but expect around 5-8 FPS. Ray Reconstruction only loads for now.' 'gfx'
-$cbHdr = New-Combo $hdrText 240
-Add-Opt 'HDR' $cbHdr 'HDR10 output. Turn on HDR in Windows display settings first.' 'gfx'
-
-$chkHead = New-Label 'LAUNCH' $fg $fHead; $chkHead.Margin = Pad 4 0 4 8
-$launch.Controls.Add($chkHead)
-$chkWarm = New-Check 'Build recorded shaders before the game starts'
-$chkVc   = New-Check 'Lock the game to the 3D V-Cache cores (X3D CPUs)'
-$chkFull = New-Check 'Fullscreen without border'
-foreach ($c in $chkWarm, $chkVc, $chkFull) { $launch.Controls.Add($c) }
+[void](Add-Opt 'Runtime build' $cbBuild 'Add new builds on the RUNTIMES page.')
+$btnGoCfg = New-Button 'Change settings'
+$lblSetup = Add-Opt 'Current setup' $btnGoCfg '...'
+$btnGoCfg.Add_Click({ Show-Page 'CONFIG' })
 
 # ------------------------------------------------------------ MODS page
 $pMods = $pages['MODS']
@@ -597,7 +556,7 @@ $toolsBox.BackColor = [System.Drawing.Color]::Transparent
 $h2 = New-Label 'TOOLS' $fg $fHead; $h2.Margin = Pad 4 0 4 8
 $setBar2 = New-Flow
 $btnClear = New-Button 'Clear shader cache'; $btnFsr = New-Button 'Get FSR files (AMD)'
-$btnIni = New-Button 'Edit settings.ini'; $btnRoot = New-Button 'Open EasyVI folder'
+$btnIni = New-Button 'Edit settings.ini as text'; $btnRoot = New-Button 'Open EasyVI folder'
 $btnShortcut = New-Button 'Desktop shortcut'
 $setBar2.Controls.AddRange(@($btnClear, $btnFsr, $btnIni, $btnRoot, $btnShortcut))
 $toolsBox.Controls.AddRange(@($h2, $setBar2))
@@ -622,113 +581,33 @@ $pSet.Controls.Add($cardTools); $pSet.Controls.Add($gap); $pSet.Controls.Add($ca
 
 # ------------------------------------------------------------ load / save settings
 $script:loading = $false
-function Fill-PresetList {
-    $S = Read-Settings
-    $names = @($BuiltinPresets.Keys) + @($S.presets.Keys | Where-Object { -not $BuiltinPresets.Contains("$_".ToLower()) -and $_ -ne 'custom' }) + @('custom')
-    Set-ComboItems $cbProfile $names
+# One line that says how the game will start, from settings.ini
+function Update-SetupSummary {
+    try {
+        $L = Resolve-Profile ((Read-Settings).launcher)
+        $parts = @(
+            "preset $($L['Profile'])"
+            $(if ($L['SeriesS'] -eq 'yes') { 'Series S' } else { 'Series X' })
+            "DLSS $($L['DLSS'])"
+            $(switch ("$($L['Resolution'])") { '1080to1440' { '1080p to 1440p' } '4k' { '4K' } '1440' { '1440p' } default { "$($L['Resolution'])" } })
+            "ray tracing $(if ($L['RayTracing'] -and $L['RayTracing'] -ne 'off') { $L['RayTracing'] } else { 'off' })"
+            $(if ($L['FPSCap'] -and $L['FPSCap'] -ne '0') { "FPS cap $($L['FPSCap'])" } else { 'no FPS cap' })
+            $(if ($L['FrameGen'] -eq '2') { 'frame gen x2' } else { 'frame gen off' })
+            $(if ($L['HDR'] -eq 'yes') { 'HDR on' } else { $null })
+        ) | Where-Object { $_ }
+        $lblSetup.Text = ($parts -join '  |  ')
+    } catch { Log-Hub "Update-SetupSummary: $($_.Exception.Message)" }
 }
 function Load-Ui {
     $script:loading = $true
     try {
         $L = (Read-Settings).launcher
-        Fill-PresetList
-        $pn = if ($L['Profile']) { "$($L['Profile'])" } else { 'balanced' }
-        $cbProfile.SelectedItem = $pn
-        if ($cbProfile.SelectedIndex -lt 0) { $cbProfile.SelectedItem = 'custom' }
-        $f = "$($L['FPSCap'])"; $cbFps.SelectedIndex = 0
-        for ($i = 1; $i -lt $cbFps.Items.Count; $i++) { if ($cbFps.Items[$i] -eq $f) { $cbFps.SelectedIndex = $i } }
-        $cbFg.SelectedIndex = $(if ($L['FrameGen'] -eq '2') { 1 } else { 0 })
-        $g = 0; [void][int]::TryParse("$($L['PreloadToRAMGB'])", [ref]$g); $numPre.Value = [math]::Min(48, [math]::Max(0, $g))
-        $fv = 1.0; [void][double]::TryParse("$($L['FOV'])", [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$fv)
-        $numFov.Value = [decimal][math]::Min(2, [math]::Max(0.5, $fv))
-        # Graphics: what a built-in preset will use at launch, otherwise the saved keys
-        $R = Resolve-Profile (@{} + $L)
-        Select-Val $cbConsole $conVals $R['SeriesS'] 'no'
-        Select-Val $cbDlss $dlssVals $R['DLSS'] 'balanced'
-        Select-Val $cbRes $resVals $R['Resolution'] '1440'
-        Select-Val $cbRt $rtVals $L['RayTracing'] 'off'
-        Select-Val $cbHdr $hdrVals $L['HDR'] 'no'
-        $chkWarm.Checked = ($L['WarmUp'] -ne 'no')
-        $chkVc.Checked   = ($L['VCacheCores'] -eq 'yes')
-        $chkFull.Checked = ($L['Fullscreen'] -ne 'no')
         foreach ($k in $pathBoxes.Keys) { $pathBoxes[$k].Text = "$($L[$k])" }
-        $btnPresetDel.Enabled = -not ($BuiltinPresets.Contains($pn.ToLower()) -or $pn -eq 'custom')
+        Update-SetupSummary
     } catch { Log-Hub "Load-Ui: $($_.Exception.Message)" }
     $script:loading = $false
 }
-# The graphics keys as the dropdowns show them now
-function Get-GraphicsChoice {
-    $m = [ordered]@{}
-    $m['DLSS'] = Get-Val $cbDlss $dlssVals
-    $m['SeriesS'] = Get-Val $cbConsole $conVals
-    $m['Resolution'] = Get-Val $cbRes $resVals
-    $m['RayTracing'] = Get-Val $cbRt $rtVals
-    $m['HDR'] = Get-Val $cbHdr $hdrVals
-    $m['FPSCap'] = (("$($cbFps.SelectedItem)" -split ' ')[0])
-    return $m
-}
-function Save-Play {
-    if ($script:loading) { return }
-    Set-Setting 'Profile' "$($cbProfile.SelectedItem)"
-    $gc = Get-GraphicsChoice
-    foreach ($k in $gc.Keys) { Set-Setting $k $gc[$k] }
-    Set-Setting 'FrameGen' $(if ($cbFg.SelectedIndex -eq 1) { '2' } else { 'off' })
-    Set-Setting 'PreloadToRAMGB' ([int]$numPre.Value)
-    Set-Setting 'WarmUp' $(if ($chkWarm.Checked) { 'yes' } else { 'no' })
-    Set-Setting 'VCacheCores' $(if ($chkVc.Checked) { 'yes' } else { 'no' })
-    Set-Setting 'Fullscreen' $(if ($chkFull.Checked) { 'yes' } else { 'no' })
-    Set-Setting 'FOV' $(([double]$numFov.Value).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture))
-}
-# Picking a preset writes its values; changing a graphics choice by hand makes it 'custom'.
-$cbProfile.Add_SelectedIndexChanged({
-    if ($script:loading) { return }
-    $name = "$($cbProfile.SelectedItem)"; if (-not $name) { return }
-    $vals = Get-PresetValues $name
-    Set-Setting 'Profile' $name
-    if ($vals) { foreach ($k in $vals.Keys) { if ($PresetKeys -contains $k) { Set-Setting $k $vals[$k] } } }
-    Load-Ui
-})
-function On-GraphicsChanged {
-    if ($script:loading) { return }
-    $name = "$($cbProfile.SelectedItem)"
-    $vals = Get-PresetValues $name
-    if ($vals) {
-        $gc = Get-GraphicsChoice; $same = $true
-        foreach ($k in $vals.Keys) { if ($gc.Contains($k) -and "$($gc[$k])" -ne "$($vals[$k])") { $same = $false } }
-        if (-not $same) {
-            $script:loading = $true; $cbProfile.SelectedItem = 'custom'; $script:loading = $false
-            $btnPresetDel.Enabled = $false
-        }
-    }
-    Save-Play
-}
-foreach ($c in $cbConsole, $cbDlss, $cbRes, $cbRt, $cbHdr, $cbFps) { $c.Add_SelectedIndexChanged({ On-GraphicsChanged }) }
-$cbFg.Add_SelectedIndexChanged({ Save-Play })
-foreach ($n in $numPre, $numFov) { $n.Add_ValueChanged({ Save-Play }) }
-foreach ($c in $chkWarm, $chkVc, $chkFull) { $c.Add_CheckedChanged({ Save-Play }) }
-$btnPresetSave.Add_Click({
-    $name = Clean-Name (Ask-Text 'Name for this preset:' 'My preset')
-    if (-not $name) { return }
-    if ($BuiltinPresets.Contains($name.ToLower()) -or $name -eq 'custom') {
-        [void][System.Windows.Forms.MessageBox]::Show("'$name' is a built-in preset name. Pick another name.", 'EasyVI'); return
-    }
-    $S = Read-Settings
-    $map = [ordered]@{}; foreach ($k in $S.presets.Keys) { $map[$k] = $S.presets[$k] }
-    $map[$name] = ConvertTo-PresetText (Get-GraphicsChoice)
-    Save-Section 'presets' $map 'Saved graphics presets: Name=Key:value;Key:value (managed by the PLAY page)'
-    Set-Setting 'Profile' $name
-    Load-Ui
-})
-$btnPresetDel.Add_Click({
-    $name = "$($cbProfile.SelectedItem)"
-    $S = Read-Settings
-    if (-not $S.presets.Contains($name)) { return }
-    if ([System.Windows.Forms.MessageBox]::Show("Delete the preset '$name'?", 'EasyVI', 'YesNo') -ne 'Yes') { return }
-    $map = [ordered]@{}; foreach ($k in $S.presets.Keys) { if ($k -ne $name) { $map[$k] = $S.presets[$k] } }
-    Save-Section 'presets' $map 'Saved graphics presets: Name=Key:value;Key:value (managed by the PLAY page)'
-    Set-Setting 'Profile' 'custom'
-    Load-Ui
-})
+function Save-Play { }      # the settings now live on the CONFIG page; kept so older calls still work
 $btnSaveSet.Add_Click({
     foreach ($k in $pathBoxes.Keys) { Set-Setting $k $pathBoxes[$k].Text.Trim() }
     [void][System.Windows.Forms.MessageBox]::Show('Saved.', 'EasyVI')
@@ -959,7 +838,110 @@ $btnFsr.Add_Click({
     $cmd = "Set-Location -LiteralPath '$(Split-Path $exe)'; & '$exe' get-fsr; if (`$LASTEXITCODE -eq 0) { Set-Content -LiteralPath '$mark' -Value (Get-Date); Write-Host 'Done.' } else { Write-Host 'Download failed.' }; Read-Host 'Press Enter to close'"
     Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd)
 })
-$btnIni.Add_Click({ Start-Process notepad.exe $Settings })
+# ------------------------------------------------------------ settings.ini editor (inside the hub)
+function Paint-Ini($rtb) {
+    # colour once: [sections] pink, # comments dim, keys bright, values light grey
+    $rtb.SuspendLayout()
+    $pos = $rtb.SelectionStart
+    $rtb.SelectAll(); $rtb.SelectionColor = $dim
+    $start = 0
+    foreach ($line in ($rtb.Text -split "`n")) {
+        $len = $line.Length
+        $t = $line.Trim()
+        if ($t.StartsWith('[')) { $rtb.Select($start, $len); $rtb.SelectionColor = $pink }
+        elseif ($t -and -not $t.StartsWith('#')) {
+            $i = $line.IndexOf('=')
+            if ($i -gt 0) { $rtb.Select($start, $i); $rtb.SelectionColor = $fg; $rtb.Select($start + $i + 1, $len - $i - 1); $rtb.SelectionColor = (C 205 212 226) }
+            else { $rtb.Select($start, $len); $rtb.SelectionColor = $amber }        # not key=value: flag it
+        }
+        $start += $len + 1
+    }
+    $rtb.Select([math]::Min($pos, $rtb.TextLength), 0); $rtb.SelectionColor = $fg
+    $rtb.ResumeLayout()
+}
+function Ini-Load {
+    $script:iniState.Loading = $true
+    $txt = if (Test-Path -LiteralPath $Settings) { [System.IO.File]::ReadAllText($Settings) } else { '' }
+    $script:iniRtb.Text = ($txt -replace "`r`n", "`n")
+    Paint-Ini $script:iniRtb
+    $script:iniState.Dirty = $false
+    $script:iniLbl.Text = 'Loaded ' + (Get-Date -Format 'HH:mm:ss'); $script:iniLbl.ForeColor = $dim
+    $script:iniState.Loading = $false
+}
+function Ini-Save {
+    $lines = $script:iniRtb.Text -split "`n"
+    $bad = @(); $n = 0
+    foreach ($l in $lines) { $n++; $t = $l.Trim(); if ($t -and -not $t.StartsWith('#') -and -not ($t -match '^\[.+\]$') -and $t.IndexOf('=') -lt 1) { $bad += $n } }
+    if ($bad.Count) {
+        $msg = "These lines are not 'key=value' and will be ignored: " + (($bad | Select-Object -First 10) -join ', ') + "`n`nSave anyway?"
+        if ([System.Windows.Forms.MessageBox]::Show($msg, 'EasyVI', 'YesNo') -ne 'Yes') { return $false }
+    }
+    try { [System.IO.File]::WriteAllText($Settings, (($lines | ForEach-Object { $_.TrimEnd("`r") }) -join "`r`n")) }
+    catch { [void][System.Windows.Forms.MessageBox]::Show("Could not save: $($_.Exception.Message)", 'EasyVI'); return $false }
+    $script:iniState.Dirty = $false
+    $script:iniLbl.Text = 'Saved ' + (Get-Date -Format 'HH:mm:ss') + ' - the hub has picked up the changes'; $script:iniLbl.ForeColor = $green
+    $script:iniState.Loading = $true; Paint-Ini $script:iniRtb; $script:iniState.Loading = $false
+    # the rest of the hub shows the new values straight away
+    try { Load-Ui; Fill-Runtimes; Fill-Mods } catch { Log-Hub "After settings edit: $($_.Exception.Message)" }
+    if ($script:ExtrasOk) { try { $chkWAuto.Checked = ((Read-Settings).launcher['WatchAuto'] -eq 'yes'); Fill-WatchGrid } catch { } }
+    Log-Hub 'settings.ini edited in the hub'
+    return $true
+}
+function Show-SettingsEditor {
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = 'EasyVI - settings.ini'; $dlg.StartPosition = 'CenterParent'
+    $dlg.Size = New-Object System.Drawing.Size(900, 680); $dlg.MinimumSize = New-Object System.Drawing.Size(640, 420)
+    $dlg.BackColor = $bg; $dlg.ForeColor = $fg; $dlg.Font = $fBody; $dlg.ShowInTaskbar = $false; $dlg.KeyPreview = $true
+    try { $dlg.Icon = $form.Icon } catch { }
+    try { $dark = 1; [void][EasyVI.Native]::DwmSetWindowAttribute($dlg.Handle, 20, [ref]$dark, 4) } catch { }   # dark title bar
+    $dlg.Padding = Pad 16 12 16 12
+
+    $head = New-Label 'SETTINGS.INI' $fg $fHead; $head.Dock = 'Top'
+    $help = New-Label ('Every setting EasyVI uses, in one place. Lines starting with # are notes. [launcher] holds the main settings; ' +
+                       '[extra] sends raw runtime switches; [presets], [watch] and [runtimes] are managed by their pages but can be edited here too. ' +
+                       'Lines in amber are not "key=value" and are ignored. Ctrl+S saves.') $dim $fSmall 840
+    $help.Dock = 'Top'; $help.Padding = Pad 0 4 0 10
+
+    $rtb = New-Object System.Windows.Forms.RichTextBox
+    $rtb.Dock = 'Fill'; $rtb.BorderStyle = 'None'; $rtb.BackColor = $panel; $rtb.ForeColor = $fg
+    $rtb.Font = New-Object System.Drawing.Font('Consolas', 10.5); $rtb.WordWrap = $false; $rtb.DetectUrls = $false
+    $rtb.AcceptsTab = $true; $rtb.ScrollBars = 'Both'
+    $box = New-Card; $box.Dock = 'Fill'
+    if ($script:Fancy) { $box.Padding = Pad 12 10 6 10 }
+    $box.Controls.Add($rtb)
+
+    $bar = New-Flow; $bar.Dock = 'Bottom'; $bar.Padding = Pad 0 10 0 0
+    $bSave = New-Button 'Save' $true; $bReload = New-Button 'Reload'; $bNote = New-Button 'Open in Notepad'; $bClose = New-Button 'Close'
+    $lblState = New-Label '' $dim $fSmall; $lblState.Margin = Pad 12 14 4 4
+    $bar.Controls.AddRange(@($bSave, $bReload, $bNote, $bClose, $lblState))
+    $dlg.Controls.Add($box); $dlg.Controls.Add($bar); $dlg.Controls.Add($help); $dlg.Controls.Add($head)
+
+    $script:iniDlg = $dlg; $script:iniRtb = $rtb; $script:iniLbl = $lblState; $script:iniState = @{ Dirty = $false; Loading = $false }
+    $rtb.Add_TextChanged({
+        if (-not $script:iniState.Loading -and -not $script:iniState.Dirty) {
+            $script:iniState.Dirty = $true; $script:iniLbl.Text = 'Unsaved changes'; $script:iniLbl.ForeColor = $amber
+        }
+    })
+    $bSave.Add_Click({ [void](Ini-Save) })
+    $bReload.Add_Click({
+        if ($script:iniState.Dirty -and [System.Windows.Forms.MessageBox]::Show('Throw away your unsaved changes?', 'EasyVI', 'YesNo') -ne 'Yes') { return }
+        Ini-Load
+    })
+    $bNote.Add_Click({ Start-Process notepad.exe $Settings })
+    $bClose.Add_Click({ $script:iniDlg.Close() })
+    $dlg.Add_KeyDown({ param($s, $e) if ($e.Control -and $e.KeyCode -eq 'S') { $e.SuppressKeyPress = $true; [void](Ini-Save) } })
+    $dlg.Add_FormClosing({ param($s, $e)
+        if ($script:iniState.Dirty) {
+            $a = [System.Windows.Forms.MessageBox]::Show('Save your changes to settings.ini?', 'EasyVI', 'YesNoCancel')
+            if ("$a" -eq 'Cancel') { $e.Cancel = $true } elseif ("$a" -eq 'Yes') { if (-not (Ini-Save)) { $e.Cancel = $true } }
+        }
+    })
+    Ini-Load
+    if ($script:Fancy) { try { [EasyVI.UI.GridLook]::Buffer($dlg) } catch { } }
+    [void]$dlg.ShowDialog($form)
+    $dlg.Dispose()
+}
+$btnIni.Add_Click({ Show-SettingsEditor })
 # Desktop shortcut with the EasyVI icon (create, or fix up the one the move script made)
 function Set-HubShortcut([bool]$create) {
     try {
@@ -1005,6 +987,18 @@ if ($script:ExtrasOk) {
         Log-Hub 'Texture scan: on'
     } catch {
         Log-Hub ("Texture scan failed to load: " + $_.Exception.Message + " " + ($_.InvocationInfo.PositionMessage -replace "`r?`n", ' '))
+    }
+}
+$script:BenchOk = $false
+# CONFIG page (hub\Config.ps1): settings.ini as a form - loaded the same careful way
+$script:ConfigOk = $false
+if ($script:ExtrasOk) {
+    try {
+        . (Join-Path $PSScriptRoot 'Config.ps1')
+        $script:ConfigOk = $true
+        Log-Hub 'Config page: on'
+    } catch {
+        Log-Hub ("Config page failed to load: " + $_.Exception.Message + " " + ($_.InvocationInfo.PositionMessage -replace "`r?`n", ' '))
     }
 }
 $form.Add_FormClosing({ if ($script:ExtrasOk) { try { Stop-Extras } catch { } } })
@@ -1095,7 +1089,7 @@ $cbLog.SelectedIndex = 0
 Show-Page 'PLAY'
 # Pages taller than the window scroll with the same slim floating bar as the tables
 if ($script:Fancy) {
-    foreach ($pn in 'PLAY', 'MONITOR', 'SETTINGS') {
+    foreach ($pn in 'PLAY', 'MONITOR', 'CONFIG', 'SETTINGS') {
         try { [void](New-Object EasyVI.UI.PageScroll($pages[$pn])) } catch { Log-Hub "PageScroll ${pn}: $($_.Exception.Message)" }
     }
 }

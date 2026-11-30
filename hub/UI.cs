@@ -775,6 +775,9 @@ namespace EasyVI.UI
             y = Math.Max(0, Math.Min(maxOff, y));
             if (y == offset) return;
             offset = y; content.Top = page.Padding.Top - offset;
+            // Moving the panel only shifts old pixels; repaint everything on it so see-through
+            // labels and cards are drawn fresh instead of leaving smeared blocks behind.
+            content.Invalidate(true); page.Invalidate(); content.Update();
             Wake(); Invalidate();
         }
         public void Relayout()
@@ -792,7 +795,8 @@ namespace EasyVI.UI
                 int view = page.ClientSize.Height - page.Padding.Vertical;
                 maxOff = Math.Max(0, h - view);
                 offset = Math.Max(0, Math.Min(maxOff, offset));
-                content.Top = page.Padding.Top - offset;
+                int newTop = page.Padding.Top - offset;
+                if (content.Top != newTop) { content.Top = newTop; content.Invalidate(true); }
                 Location = new Point(page.ClientSize.Width - Width - 2, 2);
                 Height = Math.Max(0, page.ClientSize.Height - 4);
                 Visible = maxOff > 0;
