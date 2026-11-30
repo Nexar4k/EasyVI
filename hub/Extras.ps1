@@ -292,6 +292,7 @@ function Close-Session {
                    ($s.PeakRam / 1GB).ToString('0.0', $inv), ($s.PeakVram / 1GB).ToString('0.0', $inv))
         Add-Content -LiteralPath $SessionsCsv -Value ($cells -join ',')
     } catch { Log-Hub "Saving the session failed: $($_.Exception.Message)" }
+    if ($script:ScanOk -and $mon.LogPath) { try { Start-Scan $mon.LogPath } catch { } }    # texture scan of the session just ended
     $script:lastSummary = ('{0:N0} min' -f $mins) + $(if ($st) { ('  -  avg {0} FPS, {1}% at 30+' -f $st.Avg.ToString('0.0', $inv), $st.P30.ToString('0', $inv)) } else { '  -  no FPS readings' })
 }
 $btnHist.Add_Click({
@@ -550,6 +551,7 @@ $chkWAuto.Add_CheckedChanged({ Set-Setting 'WatchAuto' $(if ($chkWAuto.Checked) 
 # ============================================================ hooks called by Hub.ps1
 function Update-Extras($g) {
     Update-Monitor $g
+    if ($script:ScanOk) { Update-Scan }
     if ($watchSync.Done) { Finish-WatchCheck }
     # auto-check: at start, then every 6 hours (only while the game is not running)
     if ($chkWAuto.Checked -and -not $watchSync.Busy -and -not @($g).Count -and ($script:tick % 30 -eq 5)) {

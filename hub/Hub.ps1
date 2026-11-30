@@ -1,4 +1,4 @@
-# EasyVI Hub - the window. Start it with "EasyVI Hub.vbs" (no console window). ASCII only.
+# EasyVI Hub - the window. Start it with EasyVI.exe (first time: "Setup EasyVI.bat" builds it). ASCII only.
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 if (-not ('EasyVI.Native' -as [type])) {
@@ -18,7 +18,7 @@ namespace EasyVI {
 }
 [void][EasyVI.Native]::SetProcessDPIAware()          # sharp text on high-DPI screens
 $HostName = [System.Diagnostics.Process]::GetCurrentProcess().ProcessName
-# Give the window its own taskbar identity, whichever way the hub was started (EasyVI.exe or the .vbs).
+# Give the window its own taskbar identity, whichever way the hub was started.
 # Windows keeps one saved taskbar icon per identity; a fresh identity makes it use the window's
 # current icon. Change the name here if the taskbar ever sticks to an old icon again.
 $AppId = 'EasyVI.Hub.Icon2'
@@ -971,11 +971,9 @@ function Set-HubShortcut([bool]$create) {
         $exeNow = Join-Path $Root 'EasyVI.exe'
         if ($create -or $lnk.IconLocation -ne $want -or ((Test-Path -LiteralPath $exeNow) -and $lnk.TargetPath -ne $exeNow)) {
             $exe = Join-Path $Root 'EasyVI.exe'
-            if (Test-Path -LiteralPath $exe) { $lnk.TargetPath = $exe; $lnk.Arguments = '' }
-            else {
-                $lnk.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
-                $lnk.Arguments = '"' + (Join-Path $Root 'EasyVI Hub.vbs') + '"'
-            }
+            if (-not (Test-Path -LiteralPath $exe)) { try { Build-HubExe } catch { } }    # the shortcut always points at EasyVI.exe
+            if (-not (Test-Path -LiteralPath $exe)) { Log-Hub 'Shortcut not made: EasyVI.exe is missing (see logs\build-exe.log)'; return }
+            $lnk.TargetPath = $exe; $lnk.Arguments = ''
             $lnk.WorkingDirectory = $Root
             $lnk.IconLocation = $want
             $lnk.Description = 'EasyVI Hub'
@@ -997,6 +995,17 @@ try {
     Log-Hub 'Monitor and port watch: on'
 } catch {
     Log-Hub ("Monitor / port watch failed to load: " + $_.Exception.Message + " " + ($_.InvocationInfo.PositionMessage -replace "`r?`n", ' '))
+}
+# Texture scan (hub\Scan.ps1) - part of the MONITOR page, loaded the same careful way
+$script:ScanOk = $false
+if ($script:ExtrasOk) {
+    try {
+        . (Join-Path $PSScriptRoot 'Scan.ps1')
+        $script:ScanOk = $true
+        Log-Hub 'Texture scan: on'
+    } catch {
+        Log-Hub ("Texture scan failed to load: " + $_.Exception.Message + " " + ($_.InvocationInfo.PositionMessage -replace "`r?`n", ' '))
+    }
 }
 $form.Add_FormClosing({ if ($script:ExtrasOk) { try { Stop-Extras } catch { } } })
 
