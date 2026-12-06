@@ -203,6 +203,18 @@ My build v2=C:\Games\EasyVI\runtimes\My build v2\victory.exe|cache-My build v2
 
 **Add runtime…** copies a new build into `runtimes\<name>\` and gives it its own cache folder. **Use selected** switches the active one. Comparing builds on the same test route is the easiest way to see which one runs best on your PC.
 
+### Build families
+
+Not every build takes the same command line, so EasyVI works out which family a build belongs to by reading its folder (override it with **CONFIG > PATHS > Build family**, or `RuntimeKind=` in `settings.ini`):
+
+| Family | How it's spotted | What PLAY does |
+|---|---|---|
+| **VIctory** (default) | anything else | Everything on the CONFIG page applies: console, DLSS, resolution, FPS cap, frame generation, ray tracing, HDR, mods and `[extra]` switches. Shaders are warmed before the game starts. |
+| **ReVIctory** | `victory.toml`, `victory-settings.cmd` or a README naming ReVIctory | Preloads game files, pins the V-Cache cores and opens the build's **own launcher**. Console, upscaler, FPS cap and frame generation are set there and in its F1 menu. Mods are not applied. |
+| **larp** | `larp.exe` | Starts it like its own `series-x.cmd` / `series-s.cmd`, with EasyVI's console, FPS (30, 40 or 60), HDR and display mode. Upscaler, DLSS, frame generation and Reflex are set in its **F10** menu. Its cache, saves and log stay in its own folder, and its `options.ini` stream budget is kept. `LARP_…` lines in `[extra]` are passed on. Mods are not applied. |
+
+The LIVE card, MONITOR page and crash detection follow all three. The texture scan reads any family's log, but its rules were written for VIctory logs, so other families may give partial results.
+
 ---
 
 ## settings.ini
@@ -216,6 +228,7 @@ The hub edits this for you, but every key is documented inside the file. Useful 
 - `[presets]`: your saved graphics presets (`Name=DLSS:quality;SeriesS:no;...`).
 - `[watch]`: repositories for port watch, one per line (`owner/name=on`).
 - `[extra]`: any extra runtime switch, one per line (`VICTORY_NAME=VALUE`).
+- `RuntimeKind`: `auto`, `victory`, `revictory` or `larp` (see [Build families](#build-families)).
 
 ---
 
