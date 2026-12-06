@@ -585,6 +585,16 @@ $script:loading = $false
 function Update-SetupSummary {
     try {
         $L = Resolve-Profile ((Read-Settings).launcher)
+        $kind = Get-RuntimeKind $L['RuntimeExe'] $L['RuntimeKind']
+        if ($kind -eq 'larp') {
+            $f = "$($L['FPSCap'])"; if ($f -notin '30', '40', '60') { $f = '60' }
+            $lblSetup.Text = "larp build  |  $(if ($L['SeriesS'] -eq 'yes') { 'Series S' } else { 'Series X' })  |  $f FPS  |  HDR $(if ($L['HDR'] -eq 'yes') { 'on' } else { 'off' })  |  upscaler, DLSS and frame gen: F10 in game"
+            return
+        }
+        if ($kind -eq 'revictory') {
+            $lblSetup.Text = "ReVIctory build: PLAY opens its own launcher - set console, upscaler, FPS cap and frame generation there.  EasyVI still preloads $($L['PreloadToRAMGB']) GB" + $(if ($L['VCacheCores'] -eq 'yes') { ' and pins the V-Cache cores.' } else { '.' })
+            return
+        }
         $parts = @(
             "preset $($L['Profile'])"
             $(if ($L['SeriesS'] -eq 'yes') { 'Series S' } else { 'Series X' })

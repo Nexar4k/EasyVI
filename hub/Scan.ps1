@@ -111,11 +111,12 @@ function Find-RuntimeLog {
     $p = ''
     try { $hit = [regex]::Match((Read-Shared $GameOut), 'Log:\s*(\S.*?\.log)'); if ($hit.Success) { $p = $hit.Groups[1].Value.Trim() } } catch { }
     if ($p -and (Test-Path -LiteralPath $p)) { return $p }
-    $dir = Join-Path $env:LOCALAPPDATA 'victory\logs'
-    if (Test-Path -LiteralPath $dir) {
-        $f = Get-ChildItem -LiteralPath $dir -Filter '*play*.log' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if ($f) { return $f.FullName }
+    # newest play log of either family (ReVIctory writes to %LOCALAPPDATA%\revictory\logs)
+    $f = foreach ($d in (Join-Path $env:LOCALAPPDATA 'victory\logs'), (Join-Path $env:LOCALAPPDATA 'revictory\logs')) {
+        if (Test-Path -LiteralPath $d) { Get-ChildItem -LiteralPath $d -Filter '*play*.log' -File -ErrorAction SilentlyContinue }
     }
+    $f = $f | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($f) { return $f.FullName }
     return ''
 }
 function Start-Scan($path) {

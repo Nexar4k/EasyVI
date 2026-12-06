@@ -46,6 +46,8 @@ function Get-CfgSchema {
            Hint = 'Checks GitHub for new builds every 6 hours (the only thing that goes online).' }
 
         @{ Group = 'PATHS'; Key = 'RuntimeExe'; Label = 'Runtime (victory.exe)'; Type = 'path'; Hint = 'Switch builds on the RUNTIMES page instead where you can.' }
+        @{ Group = 'PATHS'; Key = 'RuntimeKind'; Label = 'Build family'; Type = 'choice'; Values = @('auto', 'victory', 'revictory', 'larp'); Texts = @('auto (read the build''s folder)', 'VIctory (EasyVI sets everything)', 'ReVIctory (opens its own launcher)', 'larp (console and FPS here, the rest in F10)')
+           Hint = 'ReVIctory builds have their own launcher and switches; EasyVI then only preloads, pins the V-Cache cores and monitors.' }
         @{ Group = 'PATHS'; Key = 'CacheFolder'; Label = 'Shader cache folder'; Type = 'path'; Hint = 'Inside the EasyVI folder. Each build has its own.' }
         @{ Group = 'PATHS'; Key = 'GameExe'; Label = 'Game program'; Type = 'path'; Hint = 'The game''s main .exe from your game files.' }
         @{ Group = 'PATHS'; Key = 'GameDir'; Label = 'Game folder'; Type = 'path'; Hint = 'The folder that holds it.' }

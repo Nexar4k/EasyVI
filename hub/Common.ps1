@@ -215,12 +215,35 @@ function Read-Status {
 }
 
 # Only the game itself ("victory.exe play ..."), not the warm-up's shader-building processes.
+# Which family a runtime build belongs to. 'victory' builds take EasyVI's command line
+# (play <game> --series-s --res ... --set ...). 'revictory' builds (ReVIctory and its forks)
+# use their own launcher and settings files, so EasyVI only preloads, pins and opens it.
+# 'larp' builds (larp.exe) take run <game> --execute [--console series-s] and LARP_* switches.
+# [launcher] RuntimeKind = auto | victory | revictory | larp  (auto reads the build's folder)
+function Get-RuntimeKind($exe, $override) {
+    $o = "$override".Trim().ToLower()
+    if ($o -in 'victory', 'revictory', 'larp') { return $o }
+    if (-not $exe) { return 'victory' }
+    if ((Split-Path -Leaf $exe) -like 'larp*.exe') { return 'larp' }
+    $dir = Split-Path -Parent $exe
+    foreach ($n in 'victory.toml', 'victory.example.toml', 'victory-settings.cmd', 'victory-play.cmd') {
+        if (Test-Path -LiteralPath (Join-Path $dir $n)) { return 'revictory' }
+    }
+    $readme = Join-Path $dir 'README.md'
+    if (Test-Path -LiteralPath $readme) {
+        try { if ((Get-Content -LiteralPath $readme -TotalCount 40 -ErrorAction Stop) -match 'ReVIctory') { return 'revictory' } } catch { }
+    }
+    return 'victory'
+}
+$ReRuntimeHome = Join-Path $env:LOCALAPPDATA 'revictory'
+
 function Get-GameProcess {
-    $procs = @(Get-Process -Name 'victory', 'victory-win10' -ErrorAction SilentlyContinue)
+    $procs = @(Get-Process -Name 'victory', 'victory-win10', 'larp' -ErrorAction SilentlyContinue)
     if (-not $procs.Count) { return @() }
     try {
-        $cim = Get-CimInstance Win32_Process -Filter "Name='victory.exe' OR Name='victory-win10.exe'" -ErrorAction Stop
-        $ids = @($cim | Where-Object { $_.CommandLine -match '\splay\s' } | ForEach-Object { [int]$_.ProcessId })
+        $cim = Get-CimInstance Win32_Process -Filter "Name='victory.exe' OR Name='victory-win10.exe' OR Name='larp.exe'" -ErrorAction Stop
+        # 'play' = VIctory builds; 'run' = ReVIctory builds (their launcher itself has no command)
+        $ids = @($cim | Where-Object { $_.CommandLine -match '\s(play|run)(\s|$)' } | ForEach-Object { [int]$_.ProcessId })
     } catch { return $procs }
     return @($procs | Where-Object { $ids -contains $_.Id })
 }
