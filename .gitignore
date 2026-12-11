@@ -1,6 +1,7 @@
 # Built on first run
 EasyVI.exe
 EasyVI.new.exe
+EasyVI.old.exe
 hub/EasyVI.UI.dll
 *.old
 
@@ -10,6 +11,8 @@ cache/
 cache-*/
 runtime/
 runtimes/
+saves/
+backups/
 
 # Never commit runtimes, game files or add-on binaries
 *.dll
