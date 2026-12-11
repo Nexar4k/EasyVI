@@ -1,4 +1,4 @@
-# EasyVI Hub - the window. Start it with EasyVI.exe (first time: "Setup EasyVI.bat" builds it). ASCII only.
+# EasyVI Hub - the window. Start it with EasyVI.exe (it rebuilds itself from EasyVI.cs when that changes). ASCII only.
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 if (-not ('EasyVI.Native' -as [type])) {
@@ -429,7 +429,7 @@ function Set-ComboItems($c, $items) {
     else { $c.Items.Clear(); [void]$c.Items.AddRange([object[]]$items) }
 }
 $cbBuild = New-Combo @('...') 240
-[void](Add-Opt 'Runtime build' $cbBuild 'Add new builds on the RUNTIMES page.')
+[void](Add-Opt 'Runtime build' $cbBuild 'Add builds, or update one from its zip, on the RUNTIMES page.')
 $btnGoCfg = New-Button 'Change settings'
 $lblSetup = Add-Opt 'Current setup' $btnGoCfg '...'
 $btnGoCfg.Add_Click({ Show-Page 'CONFIG' })
@@ -513,10 +513,11 @@ $btnRtAdd    = New-Button 'Add runtime...'
 $btnRtRename = New-Button 'Rename...'
 $btnRtRemove = New-Button 'Remove from list'
 $btnRtOpen   = New-Button 'Open its folder'
-$rtBar.Controls.AddRange(@($btnRtUse, $btnRtAdd, $btnRtRename, $btnRtRemove, $btnRtOpen))
+$btnRtUpd    = New-Button 'Update from zip...'
+$rtBar.Controls.AddRange(@($btnRtUse, $btnRtAdd, $btnRtUpd, $btnRtRename, $btnRtRemove, $btnRtOpen))
 $rtHelp = New-Object System.Windows.Forms.Label
-$rtHelp.Text = 'Keep several runtime builds side by side and switch with one click. Each runtime has its own shader cache, so switching never wipes another one. After adding a new build, its first launch builds all shaders once (about 12 minutes). Keep each victory.exe where it is once it has been used.'
-$rtHelp.AutoSize = $false; $rtHelp.Dock = 'Top'; $rtHelp.Height = 58; $rtHelp.Font = $fSmall; $rtHelp.ForeColor = $dim
+$rtHelp.Text = 'Update from zip: pick the zip a build''s makers publish and EasyVI updates the selected build (or the one in use) in place, keeping your settings, saves, cache and mods. Keep several runtime builds side by side and switch with one click. Each runtime has its own shader cache, so switching never wipes another one. After adding a new build, its first launch builds all shaders once (about 12 minutes). Keep each build''s program where it is once it has been used.'
+$rtHelp.AutoSize = $false; $rtHelp.Dock = 'Top'; $rtHelp.Height = 78; $rtHelp.Font = $fSmall; $rtHelp.ForeColor = $dim
 $rtHelp.BackColor = [System.Drawing.Color]::Transparent
 $pRt.Controls.Add((In-Card $rtGrid)); $pRt.Controls.Add($rtBar); $pRt.Controls.Add($rtHelp)
 
@@ -587,8 +588,19 @@ function Update-SetupSummary {
         $L = Resolve-Profile ((Read-Settings).launcher)
         $kind = Get-RuntimeKind $L['RuntimeExe'] $L['RuntimeKind']
         if ($kind -eq 'larp') {
-            $f = "$($L['FPSCap'])"; if ($f -notin '30', '40', '60') { $f = '60' }
-            $lblSetup.Text = "larp build  |  $(if ($L['SeriesS'] -eq 'yes') { 'Series S' } else { 'Series X' })  |  $f FPS  |  HDR $(if ($L['HDR'] -eq 'yes') { 'on' } else { 'off' })  |  upscaler, DLSS and frame gen: F10 in game"
+            $raw = (Read-Settings).launcher
+            $f = "$((Read-LarpOptions $L['RuntimeExe'])['frame_rate'])"
+            foreach ($o in (Read-LarpSettings (Get-LarpSettingsFile $L['RuntimeExe']))) { if ($o.Section -eq 'picture' -and $o.Key -eq 'frame_rate' -and $o.Value -ne 'default') { $f = $o.Value } }
+            $ver = 'larp build'
+            try {
+                $bf = Join-Path (Split-Path -Parent (Split-Path -Parent $L['RuntimeExe'])) 'BUILD.txt'
+                if (Test-Path -LiteralPath $bf) { $ver = ((Get-Content -LiteralPath $bf -TotalCount 1) -replace '\s+-\s+.*$', '').Trim() }
+                else {                                    # no BUILD.txt (Vodka): the program's name and version
+                    $vi = (Get-Item -LiteralPath $L['RuntimeExe']).VersionInfo
+                    $ver = (((Get-Culture).TextInfo.ToTitleCase(([IO.Path]::GetFileNameWithoutExtension($L['RuntimeExe']))) + ' ' + "$($vi.ProductVersion)").Trim())
+                }
+            } catch { }
+            $lblSetup.Text = "$ver  |  $(if ($raw['SeriesS'] -eq 'yes') { 'Series S' } else { 'Series X' })  |  $f FPS  |  HDR $(if ($raw['HDR'] -eq 'yes') { 'on' } else { 'off' })  |  all larp settings: CONFIG page or F10 in game"
             return
         }
         if ($kind -eq 'revictory') {
@@ -743,7 +755,7 @@ $cbBuild.Add_SelectedIndexChanged({
     $r = @($script:runtimes)[$i]
     if ($r.Exe -eq (Get-ActiveExe)) { return }
     if (Get-GameProcess) { [void][System.Windows.Forms.MessageBox]::Show('Close the game first.', 'EasyVI'); Fill-BuildCombo; return }
-    if (-not (Test-Path -LiteralPath $r.Exe)) { [void][System.Windows.Forms.MessageBox]::Show("victory.exe is missing:`n$($r.Exe)", 'EasyVI'); Fill-BuildCombo; return }
+    if (-not (Test-Path -LiteralPath $r.Exe)) { [void][System.Windows.Forms.MessageBox]::Show("The runtime's program is missing:`n$($r.Exe)", 'EasyVI'); Fill-BuildCombo; return }
     Set-Setting 'RuntimeExe' $r.Exe; Set-Setting 'CacheFolder' $r.Cache
     $pathBoxes['RuntimeExe'].Text = $r.Exe; $pathBoxes['CacheFolder'].Text = $r.Cache
     Fill-Runtimes
@@ -758,7 +770,7 @@ function Selected-Runtime {
 $btnRtUse.Add_Click({
     $r = Selected-Runtime; if (-not $r) { return }
     if (Get-GameProcess) { [void][System.Windows.Forms.MessageBox]::Show('Close the game first.', 'EasyVI'); return }
-    if (-not (Test-Path -LiteralPath $r.Exe)) { [void][System.Windows.Forms.MessageBox]::Show("victory.exe is missing:`n$($r.Exe)", 'EasyVI'); return }
+    if (-not (Test-Path -LiteralPath $r.Exe)) { [void][System.Windows.Forms.MessageBox]::Show("The runtime's program is missing:`n$($r.Exe)", 'EasyVI'); return }
     Set-Setting 'RuntimeExe' $r.Exe; Set-Setting 'CacheFolder' $r.Cache
     Load-Ui; Fill-Runtimes
     $first = -not (Test-Path -LiteralPath (Join-Path $Root $r.Cache))
@@ -768,7 +780,8 @@ $btnRtUse.Add_Click({
 })
 $btnRtAdd.Add_Click({
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
-    $dlg.Title = 'Pick the new build''s victory.exe'; $dlg.Filter = 'Runtime (victory*.exe)|victory*.exe|Programs (*.exe)|*.exe'
+    $dlg.Title = 'Pick the new build''s program (victory.exe, larp.exe or vodka.exe)'
+    $dlg.Filter = 'Runtimes (victory, larp, vodka)|victory*.exe;larp*.exe;vodka*.exe|Programs (*.exe)|*.exe'
     if ($dlg.ShowDialog() -ne 'OK') { return }
     $src = $dlg.FileName; $srcDir = Split-Path $src
     $name = Clean-Name (Ask-Text 'Name for this runtime (e.g. "My build v2"):' (Split-Path $srcDir -Leaf))
@@ -776,8 +789,11 @@ $btnRtAdd.Add_Click({
     while ($script:runtimes | Where-Object { $_.Name -eq $name }) { $name = "$name (2)" }
     $folder = ($name -replace '[^A-Za-z0-9 ._()-]', '').Trim()
     $exe = $src
-    $ans = [System.Windows.Forms.MessageBox]::Show("Copy this build into EasyVI\runtimes\$folder ?`n`nYes = copy it (recommended, keeps everything in one place; the original stays where it is)`nNo = use it where it is", 'EasyVI', 'YesNoCancel', 'Question')
-    if ($ans -eq 'Cancel') { return }
+    if ((Get-RuntimeKind $src '') -eq 'larp') { $ans = 'No' }    # larp / Vodka: a whole folder tree (bin, dlss, fsr...) - used where it is
+    else {
+        $ans = [System.Windows.Forms.MessageBox]::Show("Copy this build into EasyVI\runtimes\$folder ?`n`nYes = copy it (recommended, keeps everything in one place; the original stays where it is)`nNo = use it where it is", 'EasyVI', 'YesNoCancel', 'Question')
+        if ($ans -eq 'Cancel') { return }
+    }
     if ($ans -eq 'Yes') {
         $dest = Join-Path (Join-Path $Root 'runtimes') $folder
         if ($srcDir -ne $dest) {
@@ -812,6 +828,124 @@ $btnRtOpen.Add_Click({
     if (Test-Path -LiteralPath $r.Exe) { Start-Process explorer.exe "/select,`"$($r.Exe)`"" } else { [void][System.Windows.Forms.MessageBox]::Show('That file is missing.', 'EasyVI') }
 })
 
+# ---- Update a runtime from the zip its makers publish: pick the zip, EasyVI does the rest.
+# Copies the new program files over the build's folder; keeps your own settings, saves, shader
+# cache, logs and mods; backs up every file it replaces to EasyVI\backups\<build>-<time>\.
+function Update-RuntimeFromZip($r) {
+    if (-not $r) { return }
+    if (Get-GameProcess) { [void][System.Windows.Forms.MessageBox]::Show('Close the game first.', 'EasyVI'); return }
+    if (-not (Test-Path -LiteralPath $r.Exe)) { [void][System.Windows.Forms.MessageBox]::Show("This build's program is missing:`n$($r.Exe)", 'EasyVI'); return }
+    $dlg = New-Object System.Windows.Forms.OpenFileDialog
+    $dlg.Title = "Pick the update zip for $($r.Name)"; $dlg.Filter = 'Zip files (*.zip)|*.zip'
+    $dl = Join-Path $env:USERPROFILE 'Downloads'; if (Test-Path -LiteralPath $dl) { $dlg.InitialDirectory = $dl }
+    if ($dlg.ShowDialog() -ne 'OK') { return }
+    $zip = $dlg.FileName
+    $exeName = Split-Path -Leaf $r.Exe; $exeDir = Split-Path -Parent $r.Exe
+    $tmp = Join-Path $env:TEMP ('EasyVI-update-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    $form.Cursor = 'WaitCursor'
+    try {
+        try {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            # refuse zips with entries that would land outside the folder ("zip slip")
+            $za = [System.IO.Compression.ZipFile]::OpenRead($zip)
+            try {
+                $base = [System.IO.Path]::GetFullPath($tmp).TrimEnd('\') + '\'
+                foreach ($en in $za.Entries) {
+                    $full = [System.IO.Path]::GetFullPath((Join-Path $tmp $en.FullName))
+                    if (-not $full.StartsWith($base, [System.StringComparison]::OrdinalIgnoreCase)) { throw "the zip has an entry that points outside its folder ($($en.FullName))" }
+                }
+            } finally { $za.Dispose() }
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $tmp)
+        } catch { [void][System.Windows.Forms.MessageBox]::Show("Could not open that zip:`n$($_.Exception.Message)`n`n(Only .zip files are supported - extract .7z or .rar ones first.)", 'EasyVI'); return }
+        # the build's program inside the zip (the shallowest one, if there are several)
+        $new = Get-ChildItem -LiteralPath $tmp -Recurse -File -Filter $exeName -ErrorAction SilentlyContinue |
+               Sort-Object { $_.FullName.Length } | Select-Object -First 1
+        if (-not $new) { [void][System.Windows.Forms.MessageBox]::Show("That zip has no $exeName in it, so it is not an update for '$($r.Name)'.", 'EasyVI'); return }
+        # package folder in the zip and the matching folder on disk (larp keeps its program in bin\)
+        $newDir = Split-Path -Parent $new.FullName
+        if ((Split-Path -Leaf $newDir) -ieq 'bin' -and (Split-Path -Leaf $exeDir) -ieq 'bin') { $srcRoot = Split-Path -Parent $newDir; $dstRoot = Split-Path -Parent $exeDir }
+        else { $srcRoot = $newDir; $dstRoot = $exeDir }
+        # version and checksum from the package's BUILD.txt, when it has one
+        $ver = ''; $sum = 'no checksum in the package to check against'
+        $bt = Join-Path $srcRoot 'BUILD.txt'
+        if (Test-Path -LiteralPath $bt) {
+            $ver = "$(Get-Content -LiteralPath $bt -TotalCount 1)".Trim()
+            $btxt = [System.IO.File]::ReadAllText($bt)
+            if ($btxt -match 'SHA-256\s+([0-9A-Fa-f]{64})') {
+                $want = $Matches[1]; $got = (Get-FileHash -LiteralPath $new.FullName -Algorithm SHA256).Hash
+                if ($got -ine $want) {
+                    [void][System.Windows.Forms.MessageBox]::Show("$exeName in that zip does not match the checksum in its own BUILD.txt.`n`nBUILD.txt: $want`nThe file:  $got`n`nThe download may be damaged or changed. Nothing was updated.", 'EasyVI', 'OK', 'Warning')
+                    return
+                }
+                $sum = "$exeName matches the checksum in its BUILD.txt"
+            }
+        }
+        # what to copy: everything except your own settings, saves, caches, logs and mods
+        $keepNames = @('options.ini', 'controls.ini', 'game-dir.txt', 'settings.ini', 'victory.toml', 'uw-options.ini', 'launcher.txt')
+        $skipTop = @('data', 'cache', 'logs', 'mods', 'crashes')
+        $plan = New-Object System.Collections.Generic.List[object]; $kept = 0
+        foreach ($f in (Get-ChildItem -LiteralPath $srcRoot -Recurse -File -ErrorAction SilentlyContinue)) {
+            $rel = $f.FullName.Substring($srcRoot.Length).TrimStart('\')
+            if ($skipTop -contains (($rel -split '\\')[0]).ToLower()) { continue }
+            $dst = Join-Path $dstRoot $rel
+            if ($keepNames -contains $f.Name.ToLower() -and (Test-Path -LiteralPath $dst)) { $kept++; continue }
+            $plan.Add([pscustomobject]@{ Src = $f.FullName; Dst = $dst; Rel = $rel; Exists = (Test-Path -LiteralPath $dst) })
+        }
+        $repl = @($plan | Where-Object { $_.Exists }).Count; $add = $plan.Count - $repl
+        $msg = "Update '$($r.Name)' from $(Split-Path -Leaf $zip)?`n`n" +
+               $(if ($ver) { "New version: $ver`n" } else { '' }) + "Check: $sum`nInto: $dstRoot`n`n" +
+               "$repl file(s) replaced, $add new.`nKept as they are: your settings ($kept file(s)), saves, shader cache, logs and mods.`n" +
+               "Replaced files are backed up to EasyVI\backups first."
+        if ([System.Windows.Forms.MessageBox]::Show($msg, 'EasyVI', 'YesNo', 'Question') -ne 'Yes') { return }
+        $safe = (($r.Name -replace '[^A-Za-z0-9 ._()-]', '').Trim()); if (-not $safe) { $safe = 'runtime' }
+        $bak = Join-Path (Join-Path $Root 'backups') ("$safe-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        $done = New-Object System.Collections.Generic.List[object]
+        try {
+            foreach ($p in $plan) {
+                if ($p.Exists) {
+                    $b = Join-Path $bak $p.Rel
+                    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $b) | Out-Null
+                    Copy-Item -LiteralPath $p.Dst -Destination $b -Force -ErrorAction Stop
+                }
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $p.Dst) | Out-Null
+                Copy-Item -LiteralPath $p.Src -Destination $p.Dst -Force -ErrorAction Stop
+                $done.Add($p)
+            }
+        } catch {
+            $err = $_.Exception.Message
+            foreach ($p in $done) {                         # put back what was already replaced
+                $b = Join-Path $bak $p.Rel
+                if ($p.Exists -and (Test-Path -LiteralPath $b)) { Copy-Item -LiteralPath $b -Destination $p.Dst -Force -ErrorAction SilentlyContinue }
+                elseif (-not $p.Exists) { Remove-Item -LiteralPath $p.Dst -Force -ErrorAction SilentlyContinue }
+            }
+            Log-Hub "Update from zip failed and was undone: $err"
+            [void][System.Windows.Forms.MessageBox]::Show("The update stopped and was undone:`n$err`n`nIs a file in that folder open in another program?", 'EasyVI', 'OK', 'Warning')
+            return
+        }
+        Log-Hub "Updated '$($r.Name)' from $zip ($($plan.Count) files, backup $bak)"
+        # offer to rename the build to the new version
+        $newName = ''
+        if ($ver) { $newName = Clean-Name (($ver -replace '\s+-\s+.*$', '').Trim()) }
+        $note = "Updated '$($r.Name)'." + $(if ($ver) { "`nNow: $ver" } else { '' }) + "`n`nBackup of the replaced files: $bak`nA new version may build its shaders again on its first start."
+        if ($newName -and $newName -ne $r.Name -and -not ($script:runtimes | Where-Object { $_.Name -eq $newName })) {
+            if ([System.Windows.Forms.MessageBox]::Show("$note`n`nRename the build in EasyVI to '$newName'?", 'EasyVI', 'YesNo') -eq 'Yes') { $r.Name = $newName; Save-Runtimes $script:runtimes }
+        } else { [void][System.Windows.Forms.MessageBox]::Show($note, 'EasyVI') }
+        Fill-Runtimes
+        try { Update-SetupSummary } catch { }
+    } finally {
+        $form.Cursor = 'Default'
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+$btnRtUpd.Add_Click({
+    # the selected build, or the one in use when none is selected
+    $r = $null
+    if ($rtGrid.SelectedRows.Count) { $r = $rtGrid.SelectedRows[0].Tag }
+    else { $a = Get-ActiveExe; $r = $script:runtimes | Where-Object { $_.Exe -eq $a } | Select-Object -First 1 }
+    if (-not $r) { [void][System.Windows.Forms.MessageBox]::Show('Select a runtime in the list first.', 'EasyVI'); return }
+    Update-RuntimeFromZip $r
+})
+
 # ------------------------------------------------------------ play / stop
 $script:launcher = $null
 $btnPlay.Add_Click({
@@ -836,7 +970,9 @@ $btnClear.Add_Click({
     $cf = if ($L['CacheFolder']) { $L['CacheFolder'] } else { 'cache' }
     $dir = Join-Path $Root $cf
     $r = [System.Windows.Forms.MessageBox]::Show("Delete the shader cache in '$cf'? The next session stutters while it records shaders again.", 'EasyVI', 'YesNo', 'Warning')
-    if ($r -eq 'Yes') { Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($r -ne 'Yes') { return }
+    if (-not (Test-InsideRoot $dir)) { [void][System.Windows.Forms.MessageBox]::Show("Not deleting '$dir': the cache folder must be inside the EasyVI folder.", 'EasyVI'); return }
+    Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 })
 $btnFsr.Add_Click({
     $L = (Read-Settings).launcher
@@ -845,7 +981,8 @@ $btnFsr.Add_Click({
     $cf = if ($L['CacheFolder']) { $L['CacheFolder'] } else { 'cache' }
     $mark = Join-Path (Join-Path $Root $cf) 'fsr-ready.txt'
     $exe = $L['RuntimeExe']
-    $cmd = "Set-Location -LiteralPath '$(Split-Path $exe)'; & '$exe' get-fsr; if (`$LASTEXITCODE -eq 0) { Set-Content -LiteralPath '$mark' -Value (Get-Date); Write-Host 'Done.' } else { Write-Host 'Download failed.' }; Read-Host 'Press Enter to close'"
+    $q = { param($t) "'" + ("$t" -replace "'", "''") + "'" }      # PowerShell single-quoted, quotes doubled
+    $cmd = "Set-Location -LiteralPath $(& $q (Split-Path $exe)); & $(& $q $exe) get-fsr; if (`$LASTEXITCODE -eq 0) { Set-Content -LiteralPath $(& $q $mark) -Value (Get-Date); Write-Host 'Done.' } else { Write-Host 'Download failed.' }; Read-Host 'Press Enter to close'"
     Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd)
 })
 # ------------------------------------------------------------ settings.ini editor (inside the hub)
@@ -999,7 +1136,6 @@ if ($script:ExtrasOk) {
         Log-Hub ("Texture scan failed to load: " + $_.Exception.Message + " " + ($_.InvocationInfo.PositionMessage -replace "`r?`n", ' '))
     }
 }
-$script:BenchOk = $false
 # CONFIG page (hub\Config.ps1): settings.ini as a form - loaded the same careful way
 $script:ConfigOk = $false
 if ($script:ExtrasOk) {
@@ -1077,8 +1213,7 @@ function Build-HubExe {
     $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     if (-not (Test-Path -LiteralPath $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
     if (-not (Test-Path -LiteralPath $csc)) { Log-Hub 'No C# compiler found - EasyVI.exe not built'; return }
-    $sma = [System.Management.Automation.PSObject].Assembly.Location
-    $argsCsc = @('/nologo', '/target:winexe', '/optimize+', "/win32icon:$IconFile", "/reference:$sma",
+    $argsCsc = @('/nologo', '/target:winexe', '/optimize+', "/win32icon:$IconFile",
                  '/reference:System.Windows.Forms.dll', "/out:$new", $cs)
     $out = & $csc @argsCsc 2>&1 | Out-String
     Set-Content -LiteralPath (Join-Path $LogDir 'build-exe.log') -Value $out

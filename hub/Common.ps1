@@ -160,12 +160,34 @@ function Resolve-Profile($L) {
 #   options_file=x.ini    a config file next to victory.exe that this mod writes...
 #   option=key = value    ...with these lines (repeat); {FOV} is replaced by the FOV from settings.ini
 #   check_module_here=yes checker: the DLL must be loaded from victory.exe's folder (not Windows' own)
+# A bare file name: no folders, no '..', no drive - so a mod file can never point outside its folder
+function Test-PlainFileName($n) {
+    $n = "$n".Trim()
+    return ($n -and $n -notmatch '[\\/:*?"<>|]' -and $n -ne '.' -and $n -ne '..' -and $n -notmatch '^\.\.')
+}
+# A folder under the EasyVI folder (never the EasyVI folder itself) - used before anything is emptied
+function Test-InsideRoot($path) {
+    try {
+        $full = [System.IO.Path]::GetFullPath($path).TrimEnd('\')
+        $root = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
+        return ($full.StartsWith($root + '\', [System.StringComparison]::OrdinalIgnoreCase))
+    } catch { return $false }
+}
+# One argument for a cmd.exe command line: quoted when it has spaces or cmd's special characters.
+# '"', '%' and line breaks cannot be passed safely through cmd, so such arguments are refused.
+function ConvertTo-CmdArg($x) {
+    $x = "$x"
+    if ($x -match '["%\r\n]') { return $null }
+    if ($x -eq '' -or $x -match '[\s&|<>^()!,;=]') { return '"' + $x + '"' }
+    return $x
+}
+
 function Get-Mods {
     $mods = @()
     foreach ($f in (Get-ChildItem -LiteralPath $ModsDir -Filter '*.ini' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
         $m = [ordered]@{ File = $f.FullName; Name = $f.BaseName; Description = ''; Enabled = $false
                          Set = @(); OffSet = @(); Args = ''; Wide = $false; CheckModule = ''; CheckLog = ''
-                         Install = ''; OptionsFile = ''; Options = @(); CheckModuleHere = $false }
+                         Install = ''; OptionsFile = ''; Options = @(); CheckModuleHere = $false; Larp = $false }
         foreach ($raw in Get-Content -LiteralPath $f.FullName) {
             $line = $raw.Trim()
             if ($line -eq '' -or $line.StartsWith('#') -or $line.StartsWith('[')) { continue }
@@ -181,8 +203,9 @@ function Get-Mods {
                 'wide'         { $m.Wide = ($v -eq 'yes') }
                 'check_module' { $m.CheckModule = $v }
                 'check_log'    { $m.CheckLog = $v }
-                'install'      { $m.Install = $v }
-                'options_file' { $m.OptionsFile = $v }
+                'install'      { if (Test-PlainFileName $v) { $m.Install = $v } }      # a file name only
+                'larp'         { $m.Larp = ($v -match '^(yes|true|1|on)$') }   # file mod also used with larp builds
+                'options_file' { if (Test-PlainFileName $v) { $m.OptionsFile = $v } }
                 'option'       { $m.Options += $v }
                 'check_module_here' { $m.CheckModuleHere = ($v -eq 'yes') }
             }
@@ -224,7 +247,7 @@ function Get-RuntimeKind($exe, $override) {
     $o = "$override".Trim().ToLower()
     if ($o -in 'victory', 'revictory', 'larp') { return $o }
     if (-not $exe) { return 'victory' }
-    if ((Split-Path -Leaf $exe) -like 'larp*.exe') { return 'larp' }
+    if ((Split-Path -Leaf $exe) -like 'larp*.exe' -or (Split-Path -Leaf $exe) -like 'vodka*.exe') { return 'larp' }   # Vodka is a larp fork
     $dir = Split-Path -Parent $exe
     foreach ($n in 'victory.toml', 'victory.example.toml', 'victory-settings.cmd', 'victory-play.cmd') {
         if (Test-Path -LiteralPath (Join-Path $dir $n)) { return 'revictory' }
@@ -238,10 +261,10 @@ function Get-RuntimeKind($exe, $override) {
 $ReRuntimeHome = Join-Path $env:LOCALAPPDATA 'revictory'
 
 function Get-GameProcess {
-    $procs = @(Get-Process -Name 'victory', 'victory-win10', 'larp' -ErrorAction SilentlyContinue)
+    $procs = @(Get-Process -Name 'victory', 'victory-win10', 'larp', 'vodka' -ErrorAction SilentlyContinue)
     if (-not $procs.Count) { return @() }
     try {
-        $cim = Get-CimInstance Win32_Process -Filter "Name='victory.exe' OR Name='victory-win10.exe' OR Name='larp.exe'" -ErrorAction Stop
+        $cim = Get-CimInstance Win32_Process -Filter "Name='victory.exe' OR Name='victory-win10.exe' OR Name='larp.exe' OR Name='vodka.exe'" -ErrorAction Stop
         # 'play' = VIctory builds; 'run' = ReVIctory builds (their launcher itself has no command)
         $ids = @($cim | Where-Object { $_.CommandLine -match '\s(play|run)(\s|$)' } | ForEach-Object { [int]$_.ProcessId })
     } catch { return $procs }
@@ -329,3 +352,217 @@ function Test-Mods($mods, [datetime]$since) {
         else                   { [pscustomobject]@{ Mod = $m; Status = 'ACTIVE'; Why = 'confirmed by the runtime' } }
     }
 }
+
+# ---------------------------------------------------------------- larp: its own settings files
+# larp keeps the game's settings in <package>\data\<id>\settings.ini (the F10 menu writes the same file
+# at once, keeping its comments) and the launch options in <package>\options.ini. EasyVI reads and
+# writes both, so a change in either place shows in the other.
+# the package folder: larp keeps its program in <package>\bin, Vodka beside everything else
+function Get-LarpHome($exe) {
+    if (-not $exe) { return '' }
+    $d = Split-Path -Parent $exe
+    if ((Split-Path -Leaf $d) -ieq 'bin') { return (Split-Path -Parent $d) }
+    return $d
+}
+function Get-LarpSettingsFile($exe) {
+    $h = Get-LarpHome $exe; if (-not $h) { return '' }
+    $d = Join-Path $h 'data'
+    if (-not (Test-Path -LiteralPath $d)) { return '' }
+    $f = Get-ChildItem -LiteralPath $d -Directory -ErrorAction SilentlyContinue |
+         ForEach-Object { Get-Item -LiteralPath (Join-Path $_.FullName 'settings.ini') -ErrorAction SilentlyContinue } |
+         Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($f) { return $f.FullName }
+    return ''
+}
+# Every option with its section, value, name, description and allowed values (from the comment above it)
+function Read-LarpSettings($file) {
+    $out = New-Object System.Collections.Generic.List[object]
+    if (-not $file -or -not (Test-Path -LiteralPath $file)) { return , $out }
+    $section = ''; $notes = New-Object System.Collections.Generic.List[string]
+    foreach ($line in [System.IO.File]::ReadAllLines($file)) {
+        $t = $line.Trim()
+        if (-not $t) { $notes.Clear(); continue }
+        if ($t -match '^\[(.+)\]$') { $section = $Matches[1]; $notes.Clear(); continue }
+        if ($t.StartsWith(';')) { $notes.Add($t.TrimStart(';').Trim()); continue }
+        if ($t -match '^([A-Za-z0-9_]+)\s*=\s*(.*)$') {
+            $key = $Matches[1]; $val = $Matches[2].Trim()
+            $label = $key; $desc = ''; $values = $null; $effect = ''
+            foreach ($n in $notes) {
+                if ($n -match '^Values:\s*(.+?)\.\s+(Takes effect[^.]*)\.' ) { $values = @($Matches[1] -split ',\s*'); $effect = $Matches[2] }
+                elseif ($n -match '^Values:\s*(.+?)\.?\s*$') { $values = @($Matches[1] -split ',\s*') }
+                elseif ($label -eq $key -and $n -match '^([^.]{2,60})\.\s*(.*)$') { $label = $Matches[1]; $desc = $Matches[2] }
+                elseif ($label -eq $key) { $label = $n }
+                else { $desc = ("$desc $n").Trim() }
+            }
+            if ($values) {                            # 'a to b' (whole numbers): every number in it
+                $vx = New-Object System.Collections.Generic.List[string]
+                foreach ($x in $values) {
+                    if ($x -match '^(-?\d+) to (-?\d+)$' -and ([int]$Matches[2] - [int]$Matches[1]) -le 100) { foreach ($y in ([int]$Matches[1])..([int]$Matches[2])) { $vx.Add("$y") } }
+                    else { $vx.Add($x) }
+                }
+                $values = $vx.ToArray()
+            }
+            if ($desc.Length -gt 170) { $desc = $desc.Substring(0, 167).TrimEnd() + '...' }
+            $hint = (($desc, $(if ($effect) { "$effect." } else { '' })) -join ' ').Trim()
+            $out.Add([ordered]@{ Section = $section; Key = $key; Value = $val; Label = $label; Hint = $hint; Values = $values })
+            $notes.Clear()
+        }
+    }
+    return , $out
+}
+# Write several options at once: $changes = @{ 'section|key' = 'value' }. Comments and layout are kept.
+function Save-LarpSettings($file, $changes) {
+    if (-not $file -or -not $changes.Count) { return 0 }
+    $text = [System.IO.File]::ReadAllText($file)
+    $nl = $(if ($text.Contains("`r`n")) { "`r`n" } else { "`n" })
+    $lines = $text -split "`r?`n"
+    $section = ''; $n = 0
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $t = $lines[$i].Trim()
+        if ($t -match '^\[(.+)\]$') { $section = $Matches[1]; continue }
+        if ($t -match '^([A-Za-z0-9_]+)\s*=') {
+            $id = "$section|$($Matches[1])"
+            if ($changes.Contains($id)) { $lines[$i] = "$($Matches[1]) = $($changes[$id])"; $n++ }
+        }
+    }
+    [System.IO.File]::WriteAllText($file, ($lines -join $nl), (New-Object System.Text.UTF8Encoding $false))
+    return $n
+}
+# options.ini (frame_rate, stream_budget): the package's launch options
+function Read-LarpOptions($exe) {
+    $o = @{ frame_rate = '60'; stream_budget = 'default' }
+    $f = Join-Path (Get-LarpHome $exe) 'options.ini'
+    if (Test-Path -LiteralPath $f) {
+        foreach ($line in Get-Content -LiteralPath $f) {
+            $t = ($line -replace '[;#].*$', '').Trim()
+            if ($t -match '^(frame_rate|stream_budget)\s*=\s*(\S+)$') { $o[$Matches[1]] = $Matches[2].ToLower() }
+        }
+    }
+    return $o
+}
+function Save-LarpOption($exe, $key, $value) {
+    $f = Join-Path (Get-LarpHome $exe) 'options.ini'
+    $lines = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $f) { $lines.AddRange([string[]]@(Get-Content -LiteralPath $f)) }
+    $done = $false
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match ('^\s*' + [regex]::Escape($key) + '\s*=')) { $lines[$i] = "$key = $value"; $done = $true; break }
+    }
+    if (-not $done) { $lines.Add("$key = $value") }
+    Set-Content -LiteralPath $f -Value $lines -Encoding ASCII
+}
+
+# ---------------------------------------------------------------- universal saves
+# Every runtime keeps saves the same way: <data>\<title id>\saves\<user>\<scid>\<container>~<hash>\v<n>.
+# EasyVI keeps one shared copy in EasyVI\saves\<title id>, puts it into the runtime before PLAY and takes
+# the runtime's saves back after the game closes. Whichever side is newer wins; the side it replaces is
+# backed up to EasyVI\backups\saves first (the newest 15 backups are kept).
+function Get-SaveStore { return (Join-Path $Root 'saves') }
+function Get-RuntimeDataDir($kind, $exe, $S) {
+    switch ($kind) {
+        'larp'      { return (Join-Path (Get-LarpHome $exe) 'data') }
+        'revictory' { return (Join-Path $env:LOCALAPPDATA 'revictory\data') }
+        default     { $d = "$($S.extra['VICTORY_DATA_DIR'])".Trim(); if ($d) { return $d }; return (Join-Path $env:LOCALAPPDATA 'victory\data') }
+    }
+}
+function Get-NewestWrite($dir) {
+    if (-not (Test-Path -LiteralPath $dir)) { return [datetime]::MinValue }
+    $f = Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+    if ($f) { return $f.LastWriteTimeUtc }
+    return [datetime]::MinValue
+}
+function Copy-Mirror($src, $dst) {
+    if (-not $src -or -not $dst -or -not (Test-Path -LiteralPath $src)) { return $false }
+    if (-not (Get-ChildItem -LiteralPath $src -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)) { return $false }
+    New-Item -ItemType Directory -Force -Path $dst | Out-Null
+    & robocopy.exe "$src" "$dst" /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    return ($LASTEXITCODE -lt 8)
+}
+function Backup-Saves($dir, $label) {
+    if (-not (Test-Path -LiteralPath $dir)) { return }
+    if (-not (Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)) { return }
+    $broot = Join-Path (Join-Path $Root 'backups') 'saves'
+    $safe = ("$label" -replace '[^A-Za-z0-9._-]+', '-').Trim('-')
+    [void](Copy-Mirror $dir (Join-Path $broot ((Get-Date -Format 'yyyyMMdd-HHmmss') + "-$safe")))
+    Get-ChildItem -LiteralPath $broot -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending |
+        Select-Object -Skip 15 | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+}
+# Every place a runtime may keep its data folder: the defaults plus each listed build's own
+function Get-AllSaveDataDirs($S) {
+    $dirs = New-Object System.Collections.Generic.List[string]
+    foreach ($d in @((Join-Path $env:LOCALAPPDATA 'victory\data'), (Join-Path $env:LOCALAPPDATA 'revictory\data'), (Join-Path $env:LOCALAPPDATA 'larp\data'))) { if (-not $dirs.Contains($d)) { $dirs.Add($d) } }
+    foreach ($r in @(Get-Runtimes)) {
+        try {
+            foreach ($d in @((Get-RuntimeDataDir (Get-RuntimeKind $r.Exe '') $r.Exe $S), (Join-Path (Get-LarpHome $r.Exe) 'data'))) { if ($d -and -not $dirs.Contains($d)) { $dirs.Add($d) } }
+        } catch { }
+    }
+    return , $dirs
+}
+# The save containers in a saves folder: <user>\<scid>\<container~hash> -> full path
+function Get-SaveContainers($saves) {
+    $h = @{}
+    if (-not (Test-Path -LiteralPath $saves)) { return $h }
+    foreach ($u in @(Get-ChildItem -LiteralPath $saves -Directory -ErrorAction SilentlyContinue)) {
+        foreach ($sc in @(Get-ChildItem -LiteralPath $u.FullName -Directory -ErrorAction SilentlyContinue)) {
+            foreach ($c in @(Get-ChildItem -LiteralPath $sc.FullName -Directory -ErrorAction SilentlyContinue)) { $h["$($u.Name)\$($sc.Name)\$($c.Name)"] = $c.FullName }
+        }
+    }
+    return $h
+}
+# Save by save (each slot, the profile and the game's settings are separate containers):
+#  'before' - the newest copy of each container from ANY runtime goes into the shared saves,
+#             then the shared saves go into the runtime being started
+#  'after'  - the runtime that just ran gives back every container it changed
+function Sync-Saves($dataDir, $when, $label, $S) {
+    # (PowerShell names ignore case, so every name here is distinct: no $u next to $U)
+    $msgs = New-Object System.Collections.Generic.List[string]
+    $storeRoot = Get-SaveStore
+    if ($when -eq 'before') { $srcDirs = @(Get-AllSaveDataDirs $S) } else { $srcDirs = @($dataDir) }
+    $srcDirs = @($srcDirs | Where-Object { $_ })
+    $titleList = New-Object System.Collections.Generic.List[string]
+    foreach ($dd in @($srcDirs + @($dataDir) | Where-Object { $_ })) {
+        if (-not (Test-Path -LiteralPath $dd)) { continue }
+        foreach ($td in @(Get-ChildItem -LiteralPath $dd -Directory -ErrorAction SilentlyContinue)) {
+            if ((Test-Path -LiteralPath (Join-Path $td.FullName 'saves')) -and -not $titleList.Contains($td.Name)) { $titleList.Add($td.Name) }
+        }
+    }
+    if (Test-Path -LiteralPath $storeRoot) {
+        foreach ($td in @(Get-ChildItem -LiteralPath $storeRoot -Directory -ErrorAction SilentlyContinue)) { if (-not $titleList.Contains($td.Name)) { $titleList.Add($td.Name) } }
+    }
+    foreach ($title in $titleList) {
+        $storeTitle = Join-Path $storeRoot $title
+        $storeBackedUp = $false
+        foreach ($dd in $srcDirs) {
+            $srcSaves = Join-Path (Join-Path $dd $title) 'saves'
+            $srcConts = Get-SaveContainers $srcSaves
+            foreach ($rel in @($srcConts.Keys)) {
+                $srcPath = $srcConts[$rel]; if (-not $srcPath) { continue }
+                $whenSrc = Get-NewestWrite $srcPath
+                $whenStore = Get-NewestWrite (Join-Path $storeTitle $rel)
+                if ($whenSrc -gt $whenStore.AddSeconds(2)) {
+                    if (-not $storeBackedUp) { Backup-Saves $storeTitle "shared-$title"; $storeBackedUp = $true }
+                    $contName = ($rel -split '\\')[-1] -replace '~.*$', ''
+                    $fromName = $(if ($dd -eq $dataDir) { $label } else { $dd })
+                    if (Copy-Mirror $srcPath (Join-Path $storeTitle $rel)) { $msgs.Add("Saves: $contName from $fromName (saved $($whenSrc.ToLocalTime().ToString('yyyy-MM-dd HH:mm'))) is now the shared copy.") }
+                }
+            }
+        }
+        if ($when -eq 'before') {
+            $runSaves = Join-Path (Join-Path $dataDir $title) 'saves'
+            $storeConts = Get-SaveContainers $storeTitle
+            $runBackedUp = $false; $copied = 0
+            foreach ($rel in @($storeConts.Keys)) {
+                $fromPath = $storeConts[$rel]; if (-not $fromPath) { continue }
+                $toPath = Join-Path $runSaves $rel
+                if ((Get-NewestWrite $toPath) -ne (Get-NewestWrite $fromPath)) {
+                    if (-not $runBackedUp) { Backup-Saves $runSaves "$label-$title"; $runBackedUp = $true }
+                    if (Copy-Mirror $fromPath $toPath) { $copied++ }
+                }
+            }
+            if ($copied) { $msgs.Add("Saves: $copied shared save container(s) put into $label ($title).") }
+            else { $msgs.Add("Saves: $label already has the shared saves ($title).") }
+        }
+    }
+    return , $msgs
+}
+

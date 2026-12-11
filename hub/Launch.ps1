@@ -51,12 +51,24 @@ function Invoke-Preload($L) {
 }
 
 $Kind = Get-RuntimeKind $Exe $L['RuntimeKind']
+# Universal saves: one shared copy for every runtime (CONFIG > LAUNCH; on unless set to no)
+$UseSharedSaves = ("$($S.launcher['UniversalSaves'])".Trim() -ne 'no')
+$RtLabel = Split-Path -Leaf (Split-Path -Parent $Exe)
+try { foreach ($rt0 in (Get-Runtimes)) { if ($rt0.Exe -eq $Exe -and $rt0.Name) { $RtLabel = $rt0.Name; break } } } catch { }   # (Get-Runtimes returns one list: loop it, don't pipe it)
+$DataDir = Get-RuntimeDataDir $Kind $Exe $S
+function Invoke-SaveSync($when) {
+    if (-not $UseSharedSaves) { return }
+    try { foreach ($m in (Sync-Saves $DataDir $when $RtLabel $S)) { Say $m 'DarkGray' } }
+    catch { Say "Saves: sharing skipped: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" 'Yellow' }
+}
 
 if ($Kind -eq 'larp') {
     # larp builds: the same start as the package's own series-x.cmd / series-s.cmd (bin\launch.ps1),
     # with EasyVI's console, frame rate, HDR and display mode. Upscaler, DLSS, frame generation and
     # Reflex are chosen in the game's F10 menu and kept in the package's data folder.
-    $LarpHome = Split-Path -Parent $RtDir
+    $LarpHome = Get-LarpHome $Exe
+    $bf = Join-Path $LarpHome 'BUILD.txt'
+    if (Test-Path -LiteralPath $bf) { Say ("Build: " + (Get-Content -LiteralPath $bf -TotalCount 1)) 'Cyan' }
     Say 'larp build: EasyVI sets console, frame rate, HDR and display mode. Upscaler, DLSS, frame generation and Reflex are in the game''s F10 menu.' 'Cyan'
     Invoke-Preload $L
     $budget = 'default'                       # kept in the package's options.ini
@@ -67,37 +79,89 @@ if ($Kind -eq 'larp') {
             if ($t -match '^stream_budget\s*=\s*([0-9]+|default)$') { $budget = $Matches[1].ToLower() }
         }
     }
-    $fps = "$($L['FPSCap'])".Trim()
-    if ($fps -notin '30', '40', '60') { Say "FPS cap '$fps' is not one larp takes (30, 40 or 60) - using 60." 'Yellow'; $fps = '60' }
+    # Console: the CONFIG page's own choice (presets are for VIctory builds and do not touch it here)
+    $seriesS = ("$($S.launcher['SeriesS'])".Trim() -eq 'yes')
+    # Frame rate: the in-game setting (F10 / larp's settings.ini) when it is set, else options.ini
+    $fps = "$((Read-LarpOptions $Exe)['frame_rate'])"
+    if ($fps -notin '30', '40', '60') { Say "options.ini frame_rate '$fps' is not 30, 40 or 60 - using 60." 'Yellow'; $fps = '60' }
+    $gameFps = ''
+    foreach ($o in (Read-LarpSettings (Get-LarpSettingsFile $Exe))) { if ($o.Section -eq 'picture' -and $o.Key -eq 'frame_rate') { $gameFps = $o.Value } }
+    if ($gameFps -and $gameFps -ne 'default') { $fps = "$gameFps (in-game setting)" }
 
     Get-ChildItem env:LARP_* -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item "env:$($_.Name)" }
     $env:LARP_CACHE_DIR = Join-Path $LarpHome 'cache'
     $env:LARP_DATA_DIR = Join-Path $LarpHome 'data'
-    $env:LARP_FRAME_RATE = $fps
-    $env:LARP_DLSS_PATH = Join-Path $RtDir 'dlss'
-    $env:LARP_FSR_PATH = Join-Path $RtDir 'fsr'
+    if (-not ($gameFps -and $gameFps -ne 'default')) { $env:LARP_FRAME_RATE = $fps }   # else the in-game value is left to win
+    foreach ($pair in @(@('LARP_DLSS_PATH', 'dlss'), @('LARP_FSR_PATH', 'fsr'), @('LARP_STREAMLINE_DIR', 'streamline'))) {
+        foreach ($base in @($RtDir, $LarpHome)) { $p0 = Join-Path $base $pair[1]; if (Test-Path -LiteralPath $p0) { Set-Item -Path "env:$($pair[0])" -Value $p0; break } }
+    }
+    # Vodka: its built-in MFG-Unlocker gives RTX 20/30 cards NVIDIA's own frame generation (only when that is chosen)
+    $fgen = ''
+    foreach ($o in (Read-LarpSettings (Get-LarpSettingsFile $Exe))) { if ($o.Section -eq 'picture' -and $o.Key -eq 'frame_generator') { $fgen = $o.Value } }
+    $mfg = Join-Path $LarpHome 'mfg\MFGUnlocker.dll'
+    if ($fgen -eq 'dlss' -and (Test-Path -LiteralPath $mfg)) { $env:LARP_MFG_UNLOCKER = $mfg; Say 'DLSS frame generation through MFG-Unlocker (RTX 20/30).' 'DarkGray' }
+    if ("$($S.launcher['Ultrawide'])" -eq 'yes') { $env:LARP_ULTRAWIDE = '1' }   # Vodka: the monitor's own shape
     $env:LARP_DS_TRIGGERS = '1'
     $env:LARP_PROMPTS = 'auto'
     $env:LARP_TRAINER = '1'
-    if ($L['HDR'] -eq 'yes') { $env:LARP_HDR = '1' }
-    if ($L['Fullscreen'] -eq 'yes') { $env:LARP_DISPLAY_MODE = 'borderless' } elseif ($L['Fullscreen'] -eq 'no') { $env:LARP_DISPLAY_MODE = 'windowed' }
+    if ($S.launcher['HDR'] -eq 'yes') { $env:LARP_HDR = '1' }
+    if ($S.launcher['Fullscreen'] -eq 'yes') { $env:LARP_DISPLAY_MODE = 'borderless' } elseif ($S.launcher['Fullscreen'] -eq 'no') { $env:LARP_DISPLAY_MODE = 'windowed' }
     foreach ($k in $S.extra.Keys) { if ($k -like 'LARP_*') { Set-Item -Path "env:$k" -Value "$($S.extra[$k])" } }   # [extra] LARP_ lines
+
+    # File mods marked larp=yes (the FOV changer): installed next to larp.exe with EasyVI's FOV,
+    # moved aside again when switched off. Other mods are VIctory-only and are left out.
+    $fov = "$($L['FOV'])".Trim(); if (-not $fov) { $fov = '1.0' }
+    $allMods = Get-Mods                       # an array: go through it item by item
+    foreach ($m in $allMods) {
+        if (-not ($m.Install -and $m.Larp)) { continue }
+        $src = Join-Path (Join-Path $ModsDir 'files') $m.Install
+        $dst = Join-Path $RtDir $m.Install
+        $parked = "$dst.off-easyvi"
+        if ($m.Enabled) {
+            if (-not (Test-Path -LiteralPath $src)) { Say "Mod $($m.Name): $($m.Install) is missing from mods\files - skipped." 'Yellow'; continue }
+            try {
+                Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop
+                if (Test-Path -LiteralPath $parked) { Remove-Item -LiteralPath $parked -Force -ErrorAction SilentlyContinue }
+                Say "Mod $($m.Name): installed $($m.Install) next to larp.exe (FOV $fov)." 'DarkGray'
+            } catch { Say "Mod $($m.Name): could not install $($m.Install): $($_.Exception.Message)" 'Yellow'; continue }
+            if ($m.OptionsFile) {
+                $of = Join-Path $RtDir $m.OptionsFile
+                $lines = New-Object System.Collections.Generic.List[string]
+                if (Test-Path -LiteralPath $of) { $lines.AddRange([string[]]@(Get-Content -LiteralPath $of)) }
+                foreach ($opt in $m.Options) {
+                    $line = $opt.Replace('{FOV}', $fov)
+                    $key = ($line -split '=', 2)[0].Trim()
+                    $idx = -1
+                    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match ('^\s*' + [regex]::Escape($key) + '\s*=')) { $idx = $i; break } }
+                    if ($idx -ge 0) { $lines[$idx] = $line } else { $lines.Add($line) }
+                }
+                Set-Content -LiteralPath $of -Value $lines
+            }
+        } elseif ((Test-Path -LiteralPath $dst) -and (Test-Path -LiteralPath $src) -and
+                  ((Get-Item -LiteralPath $dst).Length -eq (Get-Item -LiteralPath $src).Length)) {
+            Move-Item -LiteralPath $dst -Destination $parked -Force -ErrorAction SilentlyContinue
+            Say "Mod $($m.Name): off - moved $($m.Install) aside." 'DarkGray'
+        }
+    }
 
     $logs = Join-Path $LarpHome 'logs'
     New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $logs | Out-Null
     $plog = Join-Path $logs 'play.log'
-    $a = @('run', "`"$GameExe`"", '--execute')
-    if ($L['SeriesS'] -eq 'yes') { $a += @('--console', 'series-s') }
+    $gq = ConvertTo-CmdArg $GameExe
+    if ($null -eq $gq) { Fail "The game's path has a quote or % in it, which cannot be passed to the runtime safely: $GameExe" }
+    $a = @('run', $gq, '--execute')
+    if ($seriesS) { $a += @('--console', 'series-s') }
     if ($budget -ne 'default') { $a += @('--stream-budget', $budget) }
     $a += @('--', '-skipToIIS')
     $argLine = $a -join ' '
     Set-Content -LiteralPath (Join-Path $LogDir 'last-launch.txt') -Value "`"$Exe`" $argLine"
     Set-Content -LiteralPath $GameOut -Value "Log: $plog"     # the texture scan reads its log from here
-    Say ("Console: {0}  Frame rate: {1}  Stream budget: {2}" -f $(if ($L['SeriesS'] -eq 'yes') { 'Series S' } else { 'Series X' }), $fps, $budget) 'DarkGray'
+    Say ("Console: {0}  Frame rate: {1}  Stream budget: {2}" -f $(if ($seriesS) { 'Series S' } else { 'Series X' }), $fps, $budget) 'DarkGray'
 
     $startOpts = '/HIGH'
     if ($L['VCacheCores'] -eq 'yes') { $startOpts += ' /AFFINITY FFFF' }
     $cmdLine = "/c start `"EasyVI game`" /D `"$LarpHome`" $startOpts /WAIT /B `"$Exe`" $argLine"
+    Invoke-SaveSync 'before'
     $started = Get-Date
     Write-Status 'starting' 'Starting the game'
     Say 'Starting the game ...' 'Cyan'
@@ -120,8 +184,9 @@ if ($Kind -eq 'larp') {
         Copy-Item -LiteralPath "$plog.err" -Destination $GameErr -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath "$plog.err" -ErrorAction SilentlyContinue
     }
+    Invoke-SaveSync 'after'
     if ($code -eq 0) { Write-Status 'idle' 'Game closed normally' }
-    else { Write-Status 'idle' "Game closed (code $code) - see Larp\logs\play.log"; Say "Log: $plog" 'Yellow' }
+    else { Write-Status 'idle' "Game closed (code $code) - see $(Split-Path -Leaf $LarpHome)\logs\play.log"; Say "Log: $plog" 'Yellow' }
     Say "Finished (code $code)."
     exit 0
 }
@@ -135,6 +200,7 @@ if ($Kind -eq 'revictory') {
     $startOpts = '/HIGH'
     if ($L['VCacheCores'] -eq 'yes') { $startOpts += ' /AFFINITY FFFF' }   # the game it starts inherits this
     $cmdLine = "/c start `"EasyVI launcher`" /D `"$GameDir`" $startOpts /WAIT /B `"$Exe`""
+    Invoke-SaveSync 'before'
     $started = Get-Date
     Write-Status 'starting' 'Opening the build''s own launcher - press Play there'
     Say 'Opening the build''s own launcher. Press Play there; close it when you are done.' 'Cyan'
@@ -149,6 +215,7 @@ if ($Kind -eq 'revictory') {
     }
     $crash = Get-ChildItem -Path (Join-Path $ReRuntimeHome 'data\*\crashes.log') -File -ErrorAction SilentlyContinue |
              Where-Object { $_.LastWriteTime -ge $started } | Select-Object -First 1
+    Invoke-SaveSync 'after'
     if ($crash) { Write-Status 'crashed' "The game crashed. Record: $($crash.FullName)"; Say "Crash record: $($crash.FullName)" 'Red' }
     else { Write-Status 'idle' 'Launcher closed' }
     Say "Finished (code $($p.ExitCode))."
@@ -172,9 +239,11 @@ foreach ($m in (Get-Mods)) {
     }
 }
 if ($Rebuild) {
-    Write-Status 'cache' 'Clearing the shader cache'
-    Get-ChildItem -LiteralPath $CacheDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-    Say 'Shader cache cleared.' 'Green'
+    if (Test-InsideRoot $CacheDir) {
+        Write-Status 'cache' 'Clearing the shader cache'
+        Get-ChildItem -LiteralPath $CacheDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        Say 'Shader cache cleared.' 'Green'
+    } else { Say "Not clearing '$CacheDir': the cache folder must be inside the EasyVI folder." 'Yellow' }
 }
 $cacheMB = [math]::Round(((Get-ChildItem -LiteralPath $CacheDir -Recurse -File -ErrorAction SilentlyContinue |
                            Measure-Object Length -Sum).Sum / 1MB), 0)
@@ -283,7 +352,12 @@ if ($L['SettingsIniWins'] -eq 'yes' -and (Test-Path -LiteralPath $SavedMenu)) {
     Set-Content -LiteralPath $SavedMenu -Value $keep
 }
 
-$argLine = ($a | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+$safeArgs = New-Object System.Collections.Generic.List[string]
+foreach ($x in $a) {
+    $q = ConvertTo-CmdArg $x
+    if ($null -eq $q) { Say "Skipped an argument that cannot be passed safely (it has a quote, % or line break): $x" 'Yellow' } else { $safeArgs.Add($q) }
+}
+$argLine = $safeArgs -join ' '
 Set-Content -LiteralPath (Join-Path $LogDir 'last-launch.txt') -Value "`"$Exe`" $argLine"
 
 # ------------------------------------------------------------ file mods (DLLs + their config)
@@ -336,6 +410,7 @@ Set-Content -LiteralPath $answers -Value (@('n') * 20)
 $startOpts = '/HIGH'
 if ($L['VCacheCores'] -eq 'yes') { $startOpts += ' /AFFINITY FFFF' }    # dual-CCD X3D CPUs: the 3D V-Cache half
 $cmdLine = "/c start `"EasyVI game`" /D `"$RtDir`" $startOpts /WAIT /B `"$Exe`" $argLine"
+Invoke-SaveSync 'before'
 $started = Get-Date
 Write-Status 'starting' 'Starting the game'
 Say 'Starting the game ...' 'Cyan'
@@ -353,6 +428,7 @@ for ($i = 0; $i -lt 30 -and -not $gamePid; $i++) {
 Write-Status 'running' 'Game running' -1 $gamePid
 Say "Game running (PID $gamePid)." 'Green'
 $p.WaitForExit()
+Invoke-SaveSync 'after'
 
 $code = $p.ExitCode
 $outText = (Read-Shared $GameOut) + "`n" + (Read-Shared $GameErr)

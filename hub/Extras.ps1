@@ -529,6 +529,7 @@ $btnWOpen.Add_Click({
         elseif (($news -match '^PR').Count -and $o.PrUrl) { $url = $o.PrUrl }
         elseif (($news -match '^commits').Count) { $url = "https://github.com/$r/commits" }
     }
+    if ($url -notmatch '^https://github\.com/') { $url = "https://github.com/$r" }   # only ever open github.com pages
     Start-Process $url
 })
 $btnWAdd.Add_Click({
@@ -625,13 +626,11 @@ function Update-Extras($g) {
     if ($script:watchNew -gt 0 -and -not @($g).Count -and $lblStatus.Text -like 'READY*') {
         $lblStatus.Text = $lblStatus.Text + "      |      PORT WATCH: $($script:watchNew) build update$(if ($script:watchNew -gt 1) { 's' })"
     }
-    if ($script:BenchOk) { Update-Bench $g }
 }
 function Show-Extras($name) {
     if ($name -eq 'WATCH') { Fill-WatchGrid }
     if ($name -eq 'MONITOR') { Update-Monitor (Get-GameProcess) }
     if ($name -eq 'PLAY') { Update-PlayLive (Get-GameProcess) }
-    if ($name -eq 'BENCHMARK' -and $script:BenchOk) { Set-BenchHelp; Fill-BenchGrid }
 }
 function Stop-Extras {
     $mon.Stop = $true

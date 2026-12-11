@@ -1,13 +1,12 @@
-// EasyVI.exe - opens the EasyVI Hub inside this program (so Windows shows the EVI icon
-// in the taskbar and Task Manager). Compiled on your PC by the hub with Windows' own
-// C# compiler. It only runs hub\Hub.ps1 from its own folder.
+// EasyVI.exe - starts the EasyVI Hub (hub\Hub.ps1) with Windows PowerShell, with no console
+// window, and stays open while the hub is open (so only one hub runs at a time).
+// Compiled on your PC by the hub with Windows' own C# compiler. It only runs hub\Hub.ps1
+// from its own folder; it downloads nothing and changes nothing else.
 using System;
+using System.Diagnostics;
 using System.IO;
-using System.Text;
 using System.Threading;
 using System.Windows.Forms;
-using System.Management.Automation;
-using System.Management.Automation.Runspaces;
 
 static class EasyVIHub
 {
@@ -21,6 +20,12 @@ static class EasyVIHub
             MessageBox.Show("Cannot find " + hub + "\nKeep EasyVI.exe in the EasyVI folder.", "EasyVI");
             return 1;
         }
+        string ps = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        if (!File.Exists(ps))
+        {
+            MessageBox.Show("Windows PowerShell was not found:\n" + ps, "EasyVI");
+            return 1;
+        }
 
         bool first;
         using (Mutex once = new Mutex(true, "EasyVI.Hub.SingleInstance", out first))
@@ -32,25 +37,28 @@ static class EasyVIHub
             }
             try
             {
-                InitialSessionState iss = InitialSessionState.CreateDefault();
-                iss.ExecutionPolicy = Microsoft.PowerShell.ExecutionPolicy.Bypass;   // this program only
-                using (Runspace rs = RunspaceFactory.CreateRunspace(iss))
+                // -ExecutionPolicy Bypass applies to this one PowerShell process only (the hub's
+                // scripts are not signed); Windows' own setting is not changed.
+                ProcessStartInfo si = new ProcessStartInfo(ps,
+                    "-NoProfile -NoLogo -STA -ExecutionPolicy Bypass -File \"" + hub + "\"");
+                si.UseShellExecute = false;
+                si.CreateNoWindow = true;
+                si.WorkingDirectory = root;
+                si.RedirectStandardError = true;
+                DateTime started = DateTime.Now;
+                using (Process p = Process.Start(si))
                 {
-                    rs.ApartmentState = ApartmentState.STA;           // Windows Forms needs STA
-                    rs.ThreadOptions = PSThreadOptions.UseCurrentThread;
-                    rs.Open();
-                    using (PowerShell ps = PowerShell.Create())
+                    string err = p.StandardError.ReadToEnd();      // returns when the hub closes
+                    p.WaitForExit();
+                    if (err.Trim().Length > 0)
                     {
-                        ps.Runspace = rs;
-                        ps.AddCommand(hub);
-                        ps.Invoke();
-                        if (ps.Streams.Error.Count > 0)
+                        string logs = Path.Combine(root, "logs");
+                        Directory.CreateDirectory(logs);
+                        File.WriteAllText(Path.Combine(logs, "exe-errors.log"), err);
+                        if (p.ExitCode != 0 && (DateTime.Now - started).TotalSeconds < 20)
                         {
-                            StringBuilder sb = new StringBuilder();
-                            foreach (ErrorRecord e in ps.Streams.Error) { sb.AppendLine(e.ToString()); }
-                            string logs = Path.Combine(root, "logs");
-                            Directory.CreateDirectory(logs);
-                            File.WriteAllText(Path.Combine(logs, "exe-errors.log"), sb.ToString());
+                            MessageBox.Show("EasyVI Hub could not start. Details are in logs\\exe-errors.log.", "EasyVI");
+                            return 1;
                         }
                     }
                 }
